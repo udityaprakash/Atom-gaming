@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,20 +26,55 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _isResending = false;
+  Timer? _errorTimer;
 
   @override
   void initState() {
     super.initState();
     _emailController = TextEditingController(text: widget.initialEmail ?? '');
+    _emailController.addListener(_onFieldChanged);
+    _otpController.addListener(_onFieldChanged);
+    _newPasswordController.addListener(_onFieldChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(authNotifierProvider.notifier).clearError();
+    });
+  }
+
+  void _onFieldChanged() {
+    if (ref.read(authNotifierProvider).errorMessage != null) {
+      _errorTimer?.cancel();
+      ref.read(authNotifierProvider.notifier).clearError();
+    }
   }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
+    _emailController.removeListener(_onFieldChanged);
+    _otpController.removeListener(_onFieldChanged);
+    _newPasswordController.removeListener(_onFieldChanged);
     _emailController.dispose();
     _otpController.dispose();
     _newPasswordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Please enter a password';
+    }
+    if (value.length < 6) {
+      return 'Min 6 characters required';
+    }
+    final hasLetter = RegExp(r'[a-zA-Z]').hasMatch(value);
+    final hasDigit = RegExp(r'[0-9]').hasMatch(value);
+    final hasSpecial = RegExp(r'[^a-zA-Z0-9]').hasMatch(value);
+
+    if (!hasLetter || !hasDigit || !hasSpecial) {
+      return 'Must mix letters, numbers & special character';
+    }
+    return null;
   }
 
   Future<void> _handleResetPassword() async {
@@ -62,6 +98,13 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
         ),
       );
       context.go('/login');
+    } else if (mounted) {
+      _errorTimer?.cancel();
+      _errorTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) {
+          ref.read(authNotifierProvider.notifier).clearError();
+        }
+      });
     }
   }
 
@@ -104,7 +147,10 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            ref.read(authNotifierProvider.notifier).clearError();
+            context.pop();
+          },
         ),
       ),
       body: SafeArea(
@@ -287,8 +333,7 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
                         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.cardBorder)),
                         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
                       ),
-                      validator: (v) =>
-                          (v == null || v.length < 6) ? 'Must be at least 6 characters' : null,
+                      validator: _validatePassword,
                     ),
                     const SizedBox(height: 16),
 

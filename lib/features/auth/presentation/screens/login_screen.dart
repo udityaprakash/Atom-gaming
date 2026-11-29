@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -19,9 +20,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  Timer? _errorTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController.addListener(_onFieldChanged);
+    _passwordController.addListener(_onFieldChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(authNotifierProvider.notifier).clearError();
+    });
+  }
+
+  void _onFieldChanged() {
+    if (ref.read(authNotifierProvider).errorMessage != null) {
+      _errorTimer?.cancel();
+      ref.read(authNotifierProvider.notifier).clearError();
+    }
+  }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
+    _emailController.removeListener(_onFieldChanged);
+    _passwordController.removeListener(_onFieldChanged);
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -37,6 +59,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (success && mounted) {
       context.go('/');
+    } else if (mounted) {
+      // Auto-fade error message after 5 seconds
+      _errorTimer?.cancel();
+      _errorTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) {
+          ref.read(authNotifierProvider.notifier).clearError();
+        }
+      });
     }
   }
 
@@ -203,7 +233,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                         TextButton(
-                          onPressed: () => context.push('/forgot-password'),
+                          onPressed: () {
+                            ref.read(authNotifierProvider.notifier).clearError();
+                            context.push('/forgot-password');
+                          },
                           style: TextButton.styleFrom(
                             padding: EdgeInsets.zero,
                             minimumSize: Size.zero,
@@ -284,7 +317,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                         GestureDetector(
-                          onTap: () => context.push('/signup'),
+                          onTap: () {
+                            ref.read(authNotifierProvider.notifier).clearError();
+                            context.push('/signup');
+                          },
                           child: Text(
                             'Create Merchant Account',
                             style: GoogleFonts.rajdhani(

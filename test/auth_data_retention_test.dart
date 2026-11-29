@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:atom/core/database/app_database.dart';
 import 'package:atom/features/auth/data/auth_repository.dart';
+import 'package:atom/features/auth/models/auth_user.dart';
 
 void main() {
   group('Auth & Data Retention Rules Tests', () {
@@ -175,6 +176,37 @@ void main() {
       // Last logged in email is updated
       final lastEmail = await repo.getLastLoggedInEmail();
       expect(lastEmail, equals('new_owner@atom.com'));
+    });
+
+    test('4. JSON Parsing: Handles integer id from Postgres serial without type cast error', () {
+      final jsonMap = {
+        'id': 101, // Integer id from Postgres SERIAL
+        'ownerName': 'Marcus Fenix',
+        'shopName': 'Sera Gaming',
+        'email': 'marcus@sera.com',
+        'phoneNumber': '1234567890',
+        'address': {
+          'verbalAddress': 'Jacinto Plateau',
+          'latitude': 34.0522,
+          'longitude': -118.2437,
+        },
+        'isActive': true,
+        'createdAt': '2026-11-29T12:00:00Z',
+        'updatedAt': '2026-11-29T12:00:00Z',
+      };
+
+      final user = AuthUser.fromJson(jsonMap);
+      expect(user.id, equals('101'));
+      expect(user.ownerName, equals('Marcus Fenix'));
+      expect(user.address.latitude, equals(34.0522));
+
+      final sessionMap = {
+        'token': 'jwt-sample',
+        'tokenType': 'Bearer',
+        'expiresIn': 86400, // Integer seconds
+      };
+      final session = AuthSession.fromJson(sessionMap);
+      expect(session.expiresIn, equals('86400'));
     });
   });
 }

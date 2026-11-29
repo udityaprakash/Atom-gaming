@@ -199,6 +199,13 @@ class AuthNotifier extends Notifier<AuthState> {
     } catch (_) {}
   }
 
+  /// Clear transient error message
+  void clearError() {
+    if (state.errorMessage != null) {
+      state = state.copyWith(errorMessage: null);
+    }
+  }
+
   /// Logout merchant (database preserved)
   Future<void> logout() async {
     await _repo.logout();

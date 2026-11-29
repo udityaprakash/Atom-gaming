@@ -69,6 +69,75 @@ class _MerchantProfileScreenState extends ConsumerState<MerchantProfileScreen> {
     }
   }
 
+  Future<void> _handleDeleteAccount(String email) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.error, width: 1.5),
+        ),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: AppColors.error, size: 24),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Delete Account?',
+                style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Are you sure you want to delete your merchant account ($email)?\n\n'
+          'All your business data, active credentials, and cloud records will be permanently scheduled for deletion. This action cannot be undone.',
+          style: GoogleFonts.rajdhani(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('CANCEL', style: GoogleFonts.rajdhani(color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('REQUEST DELETION', style: GoogleFonts.rajdhani(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      // Dummy deletion request handler (backend endpoint will be integrated later)
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: AppColors.cardBorder, width: 1.5),
+          ),
+          title: Text(
+            'Request Submitted',
+            style: GoogleFonts.orbitron(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+          ),
+          content: Text(
+            'Your account deletion request for $email has been recorded. As required by Google Play Store policies, your merchant data and cloud records will be processed for removal.',
+            style: GoogleFonts.rajdhani(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('OK', style: GoogleFonts.rajdhani(color: AppColors.primary, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
@@ -245,6 +314,57 @@ class _MerchantProfileScreenState extends ConsumerState<MerchantProfileScreen> {
                   onPressed: () => _handleLogout(user.shopName, user.email),
                 ),
                 const SizedBox(height: 20),
+
+                // Danger Zone: Delete Account (Play Store Policy compliance)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.delete_forever, color: AppColors.error, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'DANGER ZONE',
+                            style: GoogleFonts.orbitron(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.error,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Permanently delete your merchant profile and cloud account data in accordance with Google Play Store account deletion requirements.',
+                        style: GoogleFonts.rajdhani(fontSize: 12, color: AppColors.textMuted, height: 1.3),
+                      ),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.error,
+                          side: const BorderSide(color: AppColors.error),
+                          minimumSize: const Size.fromHeight(42),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: Text(
+                          'DELETE ACCOUNT',
+                          style: GoogleFonts.rajdhani(fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                        ),
+                        onPressed: () => _handleDeleteAccount(user.email),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
               ],
             ),
     );

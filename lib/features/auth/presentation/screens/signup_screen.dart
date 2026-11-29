@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -5,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../../../shared/widgets/privacy_policy_sheet.dart';
 import '../../providers/auth_provider.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
@@ -33,16 +35,43 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   bool _isDetectingLocation = false;
   String? _locationStatusMessage;
   bool _hasLocationPermission = false;
+  bool _isGpsLocked = false;
+  Timer? _errorTimer;
 
   @override
   void initState() {
     super.initState();
-    // Auto-request location permission on signup screen mount as specified
-    _requestLocationAndDetect();
+    _ownerNameController.addListener(_onFieldChanged);
+    _shopNameController.addListener(_onFieldChanged);
+    _emailController.addListener(_onFieldChanged);
+    _phoneController.addListener(_onFieldChanged);
+    _verbalAddressController.addListener(_onFieldChanged);
+    _passwordController.addListener(_onFieldChanged);
+
+    // Clear carry-forward errors and show prominent location disclosure
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(authNotifierProvider.notifier).clearError();
+      _checkLocationConsentAndDetect();
+    });
+  }
+
+  void _onFieldChanged() {
+    if (ref.read(authNotifierProvider).errorMessage != null) {
+      _errorTimer?.cancel();
+      ref.read(authNotifierProvider.notifier).clearError();
+    }
   }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
+    _ownerNameController.removeListener(_onFieldChanged);
+    _shopNameController.removeListener(_onFieldChanged);
+    _emailController.removeListener(_onFieldChanged);
+    _phoneController.removeListener(_onFieldChanged);
+    _verbalAddressController.removeListener(_onFieldChanged);
+    _passwordController.removeListener(_onFieldChanged);
+
     _ownerNameController.dispose();
     _shopNameController.dispose();
     _emailController.dispose();
@@ -55,7 +84,132 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     super.dispose();
   }
 
-  Future<void> _requestLocationAndDetect() async {
+  /// Displays Google Play required Prominent Disclosure before requesting location
+  Future<void> _checkLocationConsentAndDetect() async {
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.always || permission == LocationPermission.whileInUse) {
+      await _executeLocationDetection();
+      return;
+    }
+
+    if (!mounted) return;
+
+    final userAgreed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.cardBorder, width: 1.5),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        actionsPadding: const EdgeInsets.all(16),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.location_on, color: AppColors.primary, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'LOCATION DISCLOSURE',
+                style: GoogleFonts.orbitron(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Atom collects precise location data (GPS coordinates) during merchant signup solely to identify and set your physical gaming arena/shop location for account registration.',
+              style: GoogleFonts.rajdhani(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '• Transmission: Coordinates are sent securely via HTTPS to our cloud backend.\n'
+              '• Usage: Account registration & store mapping only.\n'
+              '• Background: Atom never tracks your location in the background.',
+              style: GoogleFonts.rajdhani(
+                fontSize: 12,
+                color: AppColors.textMuted,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () => PrivacyPolicySheet.show(context),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.privacy_tip_outlined, size: 14, color: AppColors.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Read our Privacy Policy',
+                    style: GoogleFonts.rajdhani(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primary,
+                      decoration: TextDecoration.underline,
+                      decorationColor: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              'ENTER MANUALLY',
+              style: GoogleFonts.rajdhani(
+                color: AppColors.textMuted,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          NeonButton(
+            label: 'AGREE & DETECT',
+            icon: Icons.my_location,
+            color: AppColors.primary,
+            height: 38,
+            fontSize: 11,
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+
+    if (userAgreed == true && mounted) {
+      await _executeLocationDetection();
+    } else if (mounted) {
+      setState(() {
+        _isDetectingLocation = false;
+        _locationStatusMessage = 'Manual entry mode. Please type address and coordinates below.';
+      });
+    }
+  }
+
+  Future<void> _executeLocationDetection() async {
     setState(() {
       _isDetectingLocation = true;
       _locationStatusMessage = 'Detecting GPS location...';
@@ -109,10 +263,11 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         setState(() {
           _isDetectingLocation = false;
           _hasLocationPermission = true;
+          _isGpsLocked = true;
           _latController.text = position.latitude.toStringAsFixed(6);
           _lngController.text = position.longitude.toStringAsFixed(6);
           _locationStatusMessage =
-              'GPS Acquired: ${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)}';
+              'GPS Acquired & Locked: ${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)}';
         });
       }
     } catch (e) {
@@ -120,10 +275,28 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         setState(() {
           _isDetectingLocation = false;
           _hasLocationPermission = false;
+          _isGpsLocked = false;
           _locationStatusMessage = 'Notice: Could not acquire location automatically ($e)';
         });
       }
     }
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) {
+      return 'Please enter a password';
+    }
+    if (value.length < 6) {
+      return 'Min 6 characters required';
+    }
+    final hasLetter = RegExp(r'[a-zA-Z]').hasMatch(value);
+    final hasDigit = RegExp(r'[0-9]').hasMatch(value);
+    final hasSpecial = RegExp(r'[^a-zA-Z0-9]').hasMatch(value);
+
+    if (!hasLetter || !hasDigit || !hasSpecial) {
+      return 'Must mix letters, numbers & special character';
+    }
+    return null;
   }
 
   Future<void> _handleSignup() async {
@@ -159,6 +332,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
     if (success && mounted) {
       context.go('/');
+    } else if (mounted) {
+      // Auto-fade error message after 5 seconds
+      _errorTimer?.cancel();
+      _errorTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) {
+          ref.read(authNotifierProvider.notifier).clearError();
+        }
+      });
     }
   }
 
@@ -177,7 +358,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            ref.read(authNotifierProvider.notifier).clearError();
+            context.pop();
+          },
         ),
       ),
       body: SafeArea(
@@ -264,7 +448,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           IconButton(
                             icon: const Icon(Icons.refresh, size: 20, color: AppColors.primary),
                             tooltip: 'Re-detect GPS location',
-                            onPressed: _isDetectingLocation ? null : _requestLocationAndDetect,
+                            onPressed: _isDetectingLocation ? null : _checkLocationConsentAndDetect,
                           ),
                         ],
                       ),
@@ -399,12 +583,45 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildLabel('LATITUDE (-90 to 90)'),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _buildLabel('LATITUDE (-90 to 90)'),
+                                  if (_isGpsLocked)
+                                    GestureDetector(
+                                      onTap: () {
+                                        setState(() {
+                                          _isGpsLocked = false;
+                                          _locationStatusMessage = 'Manual entry mode. Edit coordinates below.';
+                                        });
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(bottom: 6),
+                                        child: Text(
+                                          'Unlock',
+                                          style: GoogleFonts.rajdhani(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.primary,
+                                            decoration: TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                               TextFormField(
                                 controller: _latController,
+                                readOnly: _isGpsLocked,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                                style: GoogleFonts.rajdhani(color: AppColors.textPrimary, fontSize: 14),
-                                decoration: _buildInputDecoration('e.g. 19.0760', Icons.my_location),
+                                style: GoogleFonts.rajdhani(
+                                  color: _isGpsLocked ? AppColors.textSecondary : AppColors.textPrimary,
+                                  fontSize: 14,
+                                ),
+                                decoration: _buildInputDecoration(
+                                  'e.g. 19.0760',
+                                  _isGpsLocked ? Icons.lock_outline : Icons.my_location,
+                                ),
                                 validator: (v) {
                                   if (v == null || v.trim().isEmpty) return 'Required';
                                   final n = double.tryParse(v.trim());
@@ -420,12 +637,45 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildLabel('LONGITUDE (-180 to 180)'),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _buildLabel('LONGITUDE (-180 to 180)'),
+                                  if (_isGpsLocked)
+                                    GestureDetector(
+                                      onTap: () {
+                                        setState(() {
+                                          _isGpsLocked = false;
+                                          _locationStatusMessage = 'Manual entry mode. Edit coordinates below.';
+                                        });
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(bottom: 6),
+                                        child: Text(
+                                          'Unlock',
+                                          style: GoogleFonts.rajdhani(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.primary,
+                                            decoration: TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                               TextFormField(
                                 controller: _lngController,
+                                readOnly: _isGpsLocked,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                                style: GoogleFonts.rajdhani(color: AppColors.textPrimary, fontSize: 14),
-                                decoration: _buildInputDecoration('e.g. 72.8777', Icons.explore_outlined),
+                                style: GoogleFonts.rajdhani(
+                                  color: _isGpsLocked ? AppColors.textSecondary : AppColors.textPrimary,
+                                  fontSize: 14,
+                                ),
+                                decoration: _buildInputDecoration(
+                                  'e.g. 72.8777',
+                                  _isGpsLocked ? Icons.lock_outline : Icons.explore_outlined,
+                                ),
                                 validator: (v) {
                                   if (v == null || v.trim().isEmpty) return 'Required';
                                   final n = double.tryParse(v.trim());
@@ -447,14 +697,14 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildLabel('PASSWORD (MIN 6)'),
+                              _buildLabel('PASSWORD'),
                               TextFormField(
                                 controller: _passwordController,
                                 obscureText: _obscurePassword,
                                 style: GoogleFonts.rajdhani(color: AppColors.textPrimary, fontSize: 14),
                                 decoration: InputDecoration(
-                                  hintText: '••••••',
-                                  hintStyle: GoogleFonts.rajdhani(color: AppColors.textMuted),
+                                  hintText: 'Letters, digits & symbol',
+                                  hintStyle: GoogleFonts.rajdhani(color: AppColors.textMuted, fontSize: 11),
                                   prefixIcon: const Icon(Icons.lock_outline, color: AppColors.primary, size: 18),
                                   suffixIcon: IconButton(
                                     icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility,
@@ -468,8 +718,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                                   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.cardBorder)),
                                   focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
                                 ),
-                                validator: (v) =>
-                                    (v == null || v.length < 6) ? 'Min 6 characters' : null,
+                                validator: _validatePassword,
                               ),
                             ],
                           ),
@@ -535,13 +784,41 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                           style: GoogleFonts.rajdhani(color: AppColors.textSecondary, fontSize: 14),
                         ),
                         GestureDetector(
-                          onTap: () => context.pop(),
+                          onTap: () {
+                            ref.read(authNotifierProvider.notifier).clearError();
+                            context.pop();
+                          },
                           child: Text(
                             'Sign In',
                             style: GoogleFonts.rajdhani(
                               color: AppColors.primary,
                               fontWeight: FontWeight.bold,
                               fontSize: 14,
+                              decoration: TextDecoration.underline,
+                              decorationColor: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Google Play required Privacy Policy & Terms Link
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'By registering, you agree to our ',
+                          style: GoogleFonts.rajdhani(color: AppColors.textMuted, fontSize: 12),
+                        ),
+                        GestureDetector(
+                          onTap: () => PrivacyPolicySheet.show(context),
+                          child: Text(
+                            'Privacy Policy',
+                            style: GoogleFonts.rajdhani(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
                               decoration: TextDecoration.underline,
                               decorationColor: AppColors.primary,
                             ),

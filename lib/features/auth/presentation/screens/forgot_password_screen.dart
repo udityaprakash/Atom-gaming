@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,9 +17,28 @@ class ForgotPasswordScreen extends ConsumerStatefulWidget {
 class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
+  Timer? _errorTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController.addListener(_onFieldChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(authNotifierProvider.notifier).clearError();
+    });
+  }
+
+  void _onFieldChanged() {
+    if (ref.read(authNotifierProvider).errorMessage != null) {
+      _errorTimer?.cancel();
+      ref.read(authNotifierProvider.notifier).clearError();
+    }
+  }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
+    _emailController.removeListener(_onFieldChanged);
     _emailController.dispose();
     super.dispose();
   }
@@ -36,7 +56,15 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           backgroundColor: AppColors.available,
         ),
       );
+      ref.read(authNotifierProvider.notifier).clearError();
       context.push('/reset-password?email=${Uri.encodeComponent(email)}');
+    } else if (mounted) {
+      _errorTimer?.cancel();
+      _errorTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) {
+          ref.read(authNotifierProvider.notifier).clearError();
+        }
+      });
     }
   }
 
@@ -55,7 +83,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            ref.read(authNotifierProvider.notifier).clearError();
+            context.pop();
+          },
         ),
       ),
       body: SafeArea(

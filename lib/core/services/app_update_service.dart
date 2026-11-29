@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import '../constants/app_constants.dart';
 
 class AppUpdateInfo {
@@ -142,57 +141,7 @@ class AppUpdateService {
     return latestVersion != currentVersion;
   }
 
-  /// Downloads the release APK with progress tracking
-  static Future<File> downloadApk({
-    required String downloadUrl,
-    required String fileName,
-    required void Function(double progress, int receivedBytes, int totalBytes) onProgress,
-  }) async {
-    final client = HttpClient();
-    final request = await client.getUrl(Uri.parse(downloadUrl));
-    request.headers.set(HttpHeaders.userAgentHeader, 'atom-gaming-app');
-
-    final response = await request.close();
-    if (response.statusCode != 200) {
-      throw Exception('Failed to download APK: HTTP ${response.statusCode}');
-    }
-
-    final totalBytes = response.contentLength;
-    int receivedBytes = 0;
-
-    final tempDir = await getTemporaryDirectory();
-    final file = File('${tempDir.path}/$fileName');
-    if (await file.exists()) {
-      await file.delete();
-    }
-
-    final sink = file.openWrite();
-
-    await response.listen((chunk) {
-      sink.add(chunk);
-      receivedBytes += chunk.length;
-      final progress = totalBytes > 0 ? (receivedBytes / totalBytes) : 0.0;
-      onProgress(progress, receivedBytes, totalBytes);
-    }).asFuture();
-
-    await sink.flush();
-    await sink.close();
-    client.close();
-
-    return file;
-  }
-
-  /// Triggers native Android Package Installer for in-place app update
-  static Future<void> installApk(File apkFile) async {
-    try {
-      await _channel.invokeMethod('installApk', {'filePath': apkFile.path});
-    } catch (e) {
-      debugPrint('Install APK error: $e');
-      rethrow;
-    }
-  }
-
-  /// Opens the release page in the device's web browser
+  /// Opens the release page or store in the device's web browser
   static Future<void> openReleasePage(String url) async {
     try {
       await _channel.invokeMethod('openUrl', {'url': url});

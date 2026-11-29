@@ -21,9 +21,7 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.atom/file_picker"
     private val PERMISSION_CHANNEL = "com.example.atom/permissions"
     private val PICK_DB_FILE_REQUEST = 1001
-    private val REQUEST_INSTALL_PERMISSION = 1002
     private var pendingResult: MethodChannel.Result? = null
-    private var pendingApkPath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -145,33 +143,6 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivityForResult(intent, PICK_DB_FILE_REQUEST)
                 }
-                "installApk" -> {
-                    val filePath = call.argument<String>("filePath")
-                    if (filePath == null) {
-                        result.error("INVALID_PATH", "File path cannot be null", null)
-                        return@setMethodCallHandler
-                    }
-                    val file = File(filePath)
-                    if (!file.exists()) {
-                        result.error("FILE_NOT_FOUND", "APK file does not exist", null)
-                        return@setMethodCallHandler
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        if (!packageManager.canRequestPackageInstalls()) {
-                            pendingApkPath = filePath
-                            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                                data = Uri.parse("package:$packageName")
-                            }
-                            startActivityForResult(intent, REQUEST_INSTALL_PERMISSION)
-                            result.success("REQUESTING_PERMISSION")
-                            return@setMethodCallHandler
-                        }
-                    }
-
-                    triggerInstall(file)
-                    result.success("INSTALLING")
-                }
                 "openUrl" -> {
                     val url = call.argument<String>("url")
                     if (url != null) {
@@ -185,16 +156,6 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-    }
-
-    private fun triggerInstall(file: File) {
-        val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -220,15 +181,6 @@ class MainActivity : FlutterActivity() {
                 }
             } else {
                 result?.success(null)
-            }
-        } else if (requestCode == REQUEST_INSTALL_PERMISSION) {
-            val apkPath = pendingApkPath
-            pendingApkPath = null
-            if (apkPath != null) {
-                val file = File(apkPath)
-                if (file.exists()) {
-                    triggerInstall(file)
-                }
             }
         }
     }

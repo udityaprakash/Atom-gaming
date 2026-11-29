@@ -11,9 +11,13 @@ class MerchantAddress {
 
   factory MerchantAddress.fromJson(Map<String, dynamic> json) {
     return MerchantAddress(
-      verbalAddress: json['verbalAddress'] as String? ?? '',
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+      verbalAddress: json['verbalAddress']?.toString() ?? '',
+      latitude: (json['latitude'] is num)
+          ? (json['latitude'] as num).toDouble()
+          : (double.tryParse(json['latitude']?.toString() ?? '') ?? 0.0),
+      longitude: (json['longitude'] is num)
+          ? (json['longitude'] as num).toDouble()
+          : (double.tryParse(json['longitude']?.toString() ?? '') ?? 0.0),
     );
   }
 
@@ -49,17 +53,19 @@ class AuthUser {
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
     return AuthUser(
-      id: json['id'] as String? ?? '',
-      ownerName: json['ownerName'] as String? ?? '',
-      shopName: json['shopName'] as String? ?? '',
-      email: json['email'] as String? ?? '',
-      phoneNumber: json['phoneNumber'] as String? ?? '',
+      id: json['id']?.toString() ?? '',
+      ownerName: json['ownerName']?.toString() ?? '',
+      shopName: json['shopName']?.toString() ?? '',
+      email: json['email']?.toString() ?? '',
+      phoneNumber: json['phoneNumber']?.toString() ?? '',
       address: json['address'] is Map<String, dynamic>
           ? MerchantAddress.fromJson(json['address'] as Map<String, dynamic>)
           : MerchantAddress(verbalAddress: '', latitude: 0.0, longitude: 0.0),
-      isActive: json['isActive'] as bool? ?? true,
-      createdAt: json['createdAt'] as String?,
-      updatedAt: json['updatedAt'] as String?,
+      isActive: json['isActive'] is bool
+          ? json['isActive'] as bool
+          : (json['isActive']?.toString().toLowerCase() != 'false'),
+      createdAt: json['createdAt']?.toString(),
+      updatedAt: json['updatedAt']?.toString(),
     );
   }
 
@@ -89,9 +95,9 @@ class AuthSession {
 
   factory AuthSession.fromJson(Map<String, dynamic> json) {
     return AuthSession(
-      token: json['token'] as String? ?? '',
-      tokenType: json['tokenType'] as String? ?? 'Bearer',
-      expiresIn: json['expiresIn'] as String? ?? 'never',
+      token: json['token']?.toString() ?? '',
+      tokenType: json['tokenType']?.toString() ?? 'Bearer',
+      expiresIn: json['expiresIn']?.toString() ?? 'never',
     );
   }
 

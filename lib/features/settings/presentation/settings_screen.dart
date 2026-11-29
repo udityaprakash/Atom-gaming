@@ -5,6 +5,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/services/app_update_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../../shared/widgets/privacy_policy_sheet.dart';
 import '../../auth/presentation/widgets/merchant_profile_card.dart';
 import '../../games/presentation/games_screen.dart';
 import '../../reservations/presentation/reservations_screen.dart';
@@ -250,6 +251,14 @@ class SettingsScreen extends ConsumerWidget {
                 MaterialPageRoute(builder: (_) => const AboutScreen()),
               );
             },
+          ),
+          _buildTile(
+            context: context,
+            title: 'Privacy Policy & Data Safety',
+            subtitle: 'User data protection and store disclosures',
+            icon: Icons.privacy_tip_outlined,
+            trailingText: 'View',
+            onTap: () => PrivacyPolicySheet.show(context),
           ),
         ],
       ),

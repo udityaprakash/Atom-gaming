@@ -6,7 +6,7 @@ import '../../../../core/services/app_update_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/neon_button.dart';
 
-class AppUpdateDialog extends StatefulWidget {
+class AppUpdateDialog extends StatelessWidget {
   final AppUpdateInfo updateInfo;
 
   const AppUpdateDialog({super.key, required this.updateInfo});
@@ -14,70 +14,14 @@ class AppUpdateDialog extends StatefulWidget {
   static Future<void> show(BuildContext context, AppUpdateInfo updateInfo) {
     return showDialog(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (_) => AppUpdateDialog(updateInfo: updateInfo),
     );
   }
 
   @override
-  State<AppUpdateDialog> createState() => _AppUpdateDialogState();
-}
-
-class _AppUpdateDialogState extends State<AppUpdateDialog> {
-  bool _isDownloading = false;
-  double _downloadProgress = 0.0;
-  String _downloadStatus = '';
-  String? _errorMessage;
-
-  Future<void> _startUpdate() async {
-    setState(() {
-      _isDownloading = true;
-      _downloadProgress = 0.0;
-      _downloadStatus = 'Starting download...';
-      _errorMessage = null;
-    });
-
-    try {
-      final file = await AppUpdateService.downloadApk(
-        downloadUrl: widget.updateInfo.downloadUrl,
-        fileName: widget.updateInfo.fileName,
-        onProgress: (progress, received, total) {
-          if (mounted) {
-            setState(() {
-              _downloadProgress = progress;
-              final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
-              final totMb = total > 0 ? (total / (1024 * 1024)).toStringAsFixed(1) : '?';
-              final pct = (progress * 100).toInt();
-              _downloadStatus = 'Downloading: $pct% ($recMb / $totMb MB)';
-            });
-          }
-        },
-      );
-
-      if (mounted) {
-        setState(() {
-          _downloadStatus = 'Download complete. Opening installer...';
-        });
-      }
-
-      await AppUpdateService.installApk(file);
-
-      if (mounted) {
-        Navigator.pop(context);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isDownloading = false;
-          _errorMessage = 'Download or installation failed: $e';
-        });
-      }
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final info = widget.updateInfo;
+    final info = updateInfo;
     final dateStr = DateFormat('dd MMM yyyy').format(info.publishedAt);
 
     return AlertDialog(
@@ -142,131 +86,92 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                 children: [
                   _buildMetaRow('Release Date', dateStr),
                   const SizedBox(height: 4),
-                  _buildMetaRow('Package Size', info.formattedSize),
-                  const SizedBox(height: 4),
-                  _buildMetaRow('Architecture', 'arm64-v8a (Fat-Free)'),
+                  _buildMetaRow('Version Tag', info.tagName),
+                  if (info.fileSizeBytes > 0) ...[
+                    const SizedBox(height: 4),
+                    _buildMetaRow('Package Size', info.formattedSize),
+                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
 
-            // Release Notes Section
-            Text(
-              'RELEASE NOTES',
-              style: GoogleFonts.orbitron(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textMuted,
-                letterSpacing: 0.6,
-              ),
+            // Release Notes Header
+            Row(
+              children: [
+                const Icon(Icons.notes, size: 14, color: AppColors.textMuted),
+                const SizedBox(width: 6),
+                Text(
+                  'WHAT\'S NEW',
+                  style: GoogleFonts.orbitron(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textSecondary,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
+
+            // Release Notes Content
             Container(
-              constraints: const BoxConstraints(maxHeight: 140),
-              padding: const EdgeInsets.all(10),
+              constraints: const BoxConstraints(maxHeight: 180),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.surfaceElevated,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: AppColors.cardBorder),
               ),
               child: SingleChildScrollView(
                 child: Text(
-                  info.releaseNotes.trim().isNotEmpty
-                      ? info.releaseNotes.trim()
-                      : 'Bug fixes and performance improvements.',
+                  info.releaseNotes.trim().isEmpty
+                      ? 'No release notes provided.'
+                      : info.releaseNotes,
                   style: GoogleFonts.rajdhani(
                     fontSize: 12,
-                    color: AppColors.textSecondary,
+                    color: AppColors.textPrimary,
+                    height: 1.4,
                   ),
                 ),
               ),
             ),
+            const SizedBox(height: 12),
 
-            if (_isDownloading) ...[
-              const SizedBox(height: 16),
-              LinearProgressIndicator(
-                value: _downloadProgress > 0 ? _downloadProgress : null,
-                backgroundColor: AppColors.surfaceElevated,
-                color: AppColors.primary,
-                minHeight: 6,
-                borderRadius: BorderRadius.circular(3),
+            Text(
+              'To install the latest update securely, please visit the official release page.',
+              style: GoogleFonts.rajdhani(
+                fontSize: 11,
+                color: AppColors.textMuted,
               ),
-              const SizedBox(height: 6),
-              Text(
-                _downloadStatus,
-                style: GoogleFonts.rajdhani(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                style: GoogleFonts.rajdhani(
-                  fontSize: 11,
-                  color: AppColors.error,
-                  fontWeight: FontWeight.bold,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       actions: [
-        if (!_isDownloading) ...[
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'LATER',
-              style: GoogleFonts.rajdhani(
-                color: AppColors.textMuted,
-                fontWeight: FontWeight.bold,
-              ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            'LATER',
+            style: GoogleFonts.rajdhani(
+              color: AppColors.textMuted,
+              fontWeight: FontWeight.bold,
             ),
           ),
-          OutlinedButton(
-            onPressed: () => AppUpdateService.openReleasePage(info.htmlUrl),
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: AppColors.cardBorder),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: Text(
-              'GITHUB',
-              style: GoogleFonts.rajdhani(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ),
-          NeonButton(
-            label: 'UPDATE NOW',
-            icon: Icons.download,
-            color: AppColors.primary,
-            height: 38,
-            fontSize: 11,
-            onPressed: _startUpdate,
-          ),
-        ] else ...[
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'RUN IN BACKGROUND',
-              style: GoogleFonts.rajdhani(
-                color: AppColors.textMuted,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
+        ),
+        NeonButton(
+          label: 'GET UPDATE',
+          icon: Icons.open_in_new,
+          color: AppColors.primary,
+          height: 38,
+          fontSize: 11,
+          onPressed: () {
+            AppUpdateService.openReleasePage(info.htmlUrl);
+            Navigator.pop(context);
+          },
+        ),
       ],
     );
   }
