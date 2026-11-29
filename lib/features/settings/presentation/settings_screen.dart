@@ -5,6 +5,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/services/app_update_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../auth/presentation/widgets/merchant_profile_card.dart';
 import '../../games/presentation/games_screen.dart';
 import '../../reservations/presentation/reservations_screen.dart';
 import 'about_screen.dart';
@@ -33,6 +34,10 @@ class SettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Merchant Cloud Profile Card
+          const MerchantProfileCard(),
+          const SizedBox(height: 16),
+
           // App Banner
           InkWell(
             onTap: () {

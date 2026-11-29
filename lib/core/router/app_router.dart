@@ -1,23 +1,199 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/analytics/presentation/analytics_screen.dart';
+import '../../features/auth/presentation/screens/forgot_password_screen.dart';
+import '../../features/auth/presentation/screens/login_screen.dart';
+import '../../features/auth/presentation/screens/merchant_profile_screen.dart';
+import '../../features/auth/presentation/screens/otp_verification_screen.dart';
+import '../../features/auth/presentation/screens/signup_screen.dart';
+import '../../features/auth/providers/auth_provider.dart';
 import '../../features/customers/presentation/customers_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
 import '../../features/games/presentation/games_screen.dart';
 import '../../features/reservations/presentation/reservations_screen.dart';
 import '../../features/rooms/presentation/rooms_screen.dart';
 import '../../features/sessions/presentation/sessions_screen.dart';
-import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/settings/presentation/business_profile_screen.dart';
 import '../../features/settings/presentation/data_management_screen.dart';
+import '../../features/settings/presentation/settings_screen.dart';
 import '../../shared/widgets/app_scaffold.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final authState = ref.watch(authNotifierProvider);
+
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: '/',
+    redirect: (context, state) {
+      if (!authState.isInitialized) return null;
+
+      final loc = state.matchedLocation;
+      final isAuthRoute = loc == '/login' ||
+          loc == '/signup' ||
+          loc == '/forgot-password' ||
+          loc == '/reset-password';
+
+      // Not authenticated -> force login screen unless already on an auth route
+      if (!authState.isAuthenticated) {
+        return isAuthRoute ? null : '/login';
+      }
+
+      // Authenticated -> send to dashboard if on auth route
+      if (isAuthRoute) {
+        return '/';
+      }
+
+      return null;
+    },
+    routes: [
+      // Authentication Routes
+      GoRoute(
+        path: '/login',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/signup',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const SignupScreen(),
+      ),
+      GoRoute(
+        path: '/forgot-password',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/reset-password',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => OtpVerificationScreen(
+          initialEmail: state.uri.queryParameters['email'],
+        ),
+      ),
+      GoRoute(
+        path: '/profile',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const MerchantProfileScreen(),
+      ),
+
+      // Standalone Full-screen Pages
+      GoRoute(
+        path: '/customers',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const CustomersScreen(),
+      ),
+      GoRoute(
+        path: '/games',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const GamesScreen(),
+      ),
+      GoRoute(
+        path: '/reservations',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const ReservationsScreen(),
+      ),
+      GoRoute(
+        path: '/backup',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const DataManagementScreen(),
+      ),
+      GoRoute(
+        path: '/business-profile',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const BusinessProfileScreen(),
+      ),
+
+      // Main Navigation Shell (IndexedStack)
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) {
+          return AppScaffold(navigationShell: navigationShell);
+        },
+        branches: [
+          // Tab 1: Dashboard
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/',
+                builder: (context, state) => const DashboardScreen(),
+              ),
+            ],
+          ),
+          // Tab 2: Rooms Management
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/rooms',
+                builder: (context, state) => const RoomsScreen(),
+              ),
+            ],
+          ),
+          // Tab 3: Sessions & History
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/sessions',
+                builder: (context, state) => const SessionsScreen(),
+              ),
+            ],
+          ),
+          // Tab 4: Analytics
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/analytics',
+                builder: (context, state) => const AnalyticsScreen(),
+              ),
+            ],
+          ),
+          // Tab 5: Settings
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/settings',
+                builder: (context, state) => const SettingsScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+});
+
+// Fallback static router for backward compatibility with tests
 final appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
   initialLocation: '/',
   routes: [
+    GoRoute(
+      path: '/login',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const LoginScreen(),
+    ),
+    GoRoute(
+      path: '/signup',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const SignupScreen(),
+    ),
+    GoRoute(
+      path: '/forgot-password',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const ForgotPasswordScreen(),
+    ),
+    GoRoute(
+      path: '/reset-password',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => OtpVerificationScreen(
+        initialEmail: state.uri.queryParameters['email'],
+      ),
+    ),
+    GoRoute(
+      path: '/profile',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const MerchantProfileScreen(),
+    ),
     GoRoute(
       path: '/customers',
       parentNavigatorKey: rootNavigatorKey,
@@ -48,7 +224,6 @@ final appRouter = GoRouter(
         return AppScaffold(navigationShell: navigationShell);
       },
       branches: [
-        // Tab 1: Dashboard
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -57,7 +232,6 @@ final appRouter = GoRouter(
             ),
           ],
         ),
-        // Tab 2: Rooms Management
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -66,7 +240,6 @@ final appRouter = GoRouter(
             ),
           ],
         ),
-        // Tab 3: Sessions & History
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -75,7 +248,6 @@ final appRouter = GoRouter(
             ),
           ],
         ),
-        // Tab 4: Analytics
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -84,7 +256,6 @@ final appRouter = GoRouter(
             ),
           ],
         ),
-        // Tab 5: Settings
         StatefulShellBranch(
           routes: [
             GoRoute(

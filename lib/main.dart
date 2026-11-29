@@ -7,6 +7,7 @@ import 'core/router/app_router.dart';
 import 'core/services/alarm_service.dart';
 import 'core/services/recovery_service.dart';
 import 'core/theme/app_theme.dart';
+import 'features/auth/providers/auth_provider.dart';
 import 'features/rooms/data/room_repository.dart';
 
 void main() async {
@@ -30,6 +31,9 @@ void main() async {
     alarmService,
   );
   await recoveryService.recoverActiveSessions();
+
+  // Initialize Auth State (check local credentials)
+  await container.read(authNotifierProvider.notifier).checkAuth();
 
   runApp(
     UncontrolledProviderScope(
@@ -81,16 +85,17 @@ Future<void> _seedInitialRoomsIfEmpty(ProviderContainer container) async {
   }
 }
 
-class AtomApp extends StatelessWidget {
+class AtomApp extends ConsumerWidget {
   const AtomApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(appRouterProvider);
     return MaterialApp.router(
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      routerConfig: appRouter,
+      routerConfig: router,
     );
   }
 }

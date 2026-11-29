@@ -1,0 +1,210 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/database/database_provider.dart';
+import '../data/auth_repository.dart';
+import '../models/auth_user.dart';
+
+final authRepositoryProvider = Provider<AuthRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return AuthRepository(db);
+});
+
+class AuthState {
+  final bool isAuthenticated;
+  final bool isLoading;
+  final AuthUser? user;
+  final String? token;
+  final String? errorMessage;
+  final bool isInitialized;
+
+  const AuthState({
+    this.isAuthenticated = false,
+    this.isLoading = false,
+    this.user,
+    this.token,
+    this.errorMessage,
+    this.isInitialized = false,
+  });
+
+  AuthState copyWith({
+    bool? isAuthenticated,
+    bool? isLoading,
+    AuthUser? user,
+    String? token,
+    String? errorMessage,
+    bool? isInitialized,
+  }) {
+    return AuthState(
+      isAuthenticated: isAuthenticated ?? this.isAuthenticated,
+      isLoading: isLoading ?? this.isLoading,
+      user: user ?? this.user,
+      token: token ?? this.token,
+      errorMessage: errorMessage,
+      isInitialized: isInitialized ?? this.isInitialized,
+    );
+  }
+}
+
+class AuthNotifier extends Notifier<AuthState> {
+  @override
+  AuthState build() {
+    return const AuthState();
+  }
+
+  AuthRepository get _repo => ref.read(authRepositoryProvider);
+
+  /// Check initial auth state from local storage on startup
+  Future<void> checkAuth() async {
+    try {
+      final isLoggedIn = await _repo.isLoggedIn();
+      if (isLoggedIn) {
+        final user = await _repo.getStoredUser();
+        final token = await _repo.getStoredToken();
+        state = state.copyWith(
+          isAuthenticated: true,
+          user: user,
+          token: token,
+          isInitialized: true,
+          errorMessage: null,
+        );
+
+        // Fetch fresh profile in background
+        _repo.getMe().then((freshUser) {
+          if (freshUser != null) {
+            state = state.copyWith(user: freshUser);
+          }
+        }).catchError((_) {});
+      } else {
+        state = state.copyWith(
+          isAuthenticated: false,
+          user: null,
+          token: null,
+          isInitialized: true,
+          errorMessage: null,
+        );
+      }
+    } catch (_) {
+      state = state.copyWith(isInitialized: true);
+    }
+  }
+
+  /// Merchant Signup
+  Future<bool> signup({
+    required String ownerName,
+    required String shopName,
+    required String email,
+    required String phoneNumber,
+    required String verbalAddress,
+    required double latitude,
+    required double longitude,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final result = await _repo.signup(
+        ownerName: ownerName,
+        shopName: shopName,
+        email: email,
+        phoneNumber: phoneNumber,
+        verbalAddress: verbalAddress,
+        latitude: latitude,
+        longitude: longitude,
+        password: password,
+      );
+
+      state = state.copyWith(
+        isLoading: false,
+        isAuthenticated: true,
+        user: result.user,
+        token: result.auth.token,
+        errorMessage: null,
+      );
+      return true;
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return false;
+    }
+  }
+
+  /// Merchant Login
+  Future<bool> login({
+    required String email,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final result = await _repo.login(
+        email: email,
+        password: password,
+      );
+
+      state = state.copyWith(
+        isLoading: false,
+        isAuthenticated: true,
+        user: result.user,
+        token: result.auth.token,
+        errorMessage: null,
+      );
+      return true;
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return false;
+    }
+  }
+
+  /// Forgot Password - Send OTP
+  Future<bool> forgotPassword(String email) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      await _repo.forgotPassword(email);
+      state = state.copyWith(isLoading: false, errorMessage: null);
+      return true;
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return false;
+    }
+  }
+
+  /// Reset Password with OTP
+  Future<bool> resetPassword({
+    required String email,
+    required String otp,
+    required String newPassword,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      await _repo.resetPassword(
+        email: email,
+        otp: otp,
+        newPassword: newPassword,
+      );
+      state = state.copyWith(isLoading: false, errorMessage: null);
+      return true;
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return false;
+    }
+  }
+
+  /// Refresh merchant profile from server
+  Future<void> refreshProfile() async {
+    try {
+      final fresh = await _repo.getMe();
+      if (fresh != null) {
+        state = state.copyWith(user: fresh);
+      }
+    } catch (_) {}
+  }
+
+  /// Logout merchant (database preserved)
+  Future<void> logout() async {
+    await _repo.logout();
+    state = const AuthState(isInitialized: true, isAuthenticated: false);
+  }
+}
+
+final authNotifierProvider =
+    NotifierProvider<AuthNotifier, AuthState>(AuthNotifier.new);
