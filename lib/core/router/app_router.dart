@@ -21,13 +21,39 @@ import '../../shared/widgets/app_scaffold.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
+class AuthRouterListenable extends ChangeNotifier {
+  final Ref _ref;
+  bool? _lastIsAuthenticated;
+  bool? _lastIsInitialized;
+
+  AuthRouterListenable(this._ref) {
+    _ref.listen<AuthState>(
+      authNotifierProvider,
+      (previous, next) {
+        if (_lastIsAuthenticated != next.isAuthenticated ||
+            _lastIsInitialized != next.isInitialized) {
+          _lastIsAuthenticated = next.isAuthenticated;
+          _lastIsInitialized = next.isInitialized;
+          notifyListeners();
+        }
+      },
+    );
+  }
+}
+
+final authRouterListenableProvider = Provider<AuthRouterListenable>((ref) {
+  return AuthRouterListenable(ref);
+});
+
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authNotifierProvider);
+  final authNotifier = ref.watch(authRouterListenableProvider);
 
   return GoRouter(
     navigatorKey: rootNavigatorKey,
+    refreshListenable: authNotifier,
     initialLocation: '/',
     redirect: (context, state) {
+      final authState = ref.read(authNotifierProvider);
       if (!authState.isInitialized) return null;
 
       final loc = state.matchedLocation;

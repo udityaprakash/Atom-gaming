@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/app_toast.dart';
 import '../../../../shared/widgets/neon_button.dart';
 import '../../../../shared/widgets/privacy_policy_sheet.dart';
 import '../../providers/auth_provider.dart';
@@ -24,10 +25,11 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _verbalAddressController = TextEditingController();
-  final _latController = TextEditingController();
-  final _lngController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+
+  double? _latitude;
+  double? _longitude;
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
@@ -35,7 +37,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   bool _isDetectingLocation = false;
   String? _locationStatusMessage;
   bool _hasLocationPermission = false;
-  bool _isGpsLocked = false;
   Timer? _errorTimer;
 
   @override
@@ -77,8 +78,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     _emailController.dispose();
     _phoneController.dispose();
     _verbalAddressController.dispose();
-    _latController.dispose();
-    _lngController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
@@ -180,7 +179,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(
-              'ENTER MANUALLY',
+              'NOT NOW',
               style: GoogleFonts.rajdhani(
                 color: AppColors.textMuted,
                 fontWeight: FontWeight.bold,
@@ -204,7 +203,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     } else if (mounted) {
       setState(() {
         _isDetectingLocation = false;
-        _locationStatusMessage = 'Manual entry mode. Please type address and coordinates below.';
+        _locationStatusMessage = 'Location permission skipped. Default coordinates will be used.';
       });
     }
   }
@@ -236,7 +235,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
             setState(() {
               _isDetectingLocation = false;
               _hasLocationPermission = false;
-              _locationStatusMessage = 'Location permission denied. Tap to retry or enter below.';
+              _locationStatusMessage = 'Location permission denied. Tap refresh to retry.';
             });
           }
           return;
@@ -248,7 +247,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           setState(() {
             _isDetectingLocation = false;
             _hasLocationPermission = false;
-            _locationStatusMessage = 'Location permission permanently denied. Please enter coordinates manually.';
+            _locationStatusMessage = 'Location permission permanently denied in settings.';
           });
         }
         return;
@@ -263,11 +262,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         setState(() {
           _isDetectingLocation = false;
           _hasLocationPermission = true;
-          _isGpsLocked = true;
-          _latController.text = position.latitude.toStringAsFixed(6);
-          _lngController.text = position.longitude.toStringAsFixed(6);
-          _locationStatusMessage =
-              'GPS Acquired & Locked: ${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)}';
+          _latitude = position.latitude;
+          _longitude = position.longitude;
+          _locationStatusMessage = 'GPS Location acquired successfully';
         });
       }
     } catch (e) {
@@ -275,8 +272,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         setState(() {
           _isDetectingLocation = false;
           _hasLocationPermission = false;
-          _isGpsLocked = false;
-          _locationStatusMessage = 'Notice: Could not acquire location automatically ($e)';
+          _locationStatusMessage = 'Notice: Could not acquire location automatically';
         });
       }
     }
@@ -302,24 +298,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   Future<void> _handleSignup() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final lat = double.tryParse(_latController.text.trim());
-    final lng = double.tryParse(_lngController.text.trim());
+    final lat = _latitude ?? 0.0;
+    final lng = _longitude ?? 0.0;
 
-    if (lat == null || lat < -90 || lat > 90) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Invalid Latitude (must be between -90 and 90)'), backgroundColor: AppColors.error),
-      );
-      return;
-    }
-
-    if (lng == null || lng < -180 || lng > 180) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Invalid Longitude (must be between -180 and 180)'), backgroundColor: AppColors.error),
-      );
-      return;
-    }
-
-    final success = await ref.read(authNotifierProvider.notifier).signup(
+    final result = await ref.read(authNotifierProvider.notifier).signup(
           ownerName: _ownerNameController.text.trim(),
           shopName: _shopNameController.text.trim(),
           email: _emailController.text.trim(),
@@ -330,9 +312,13 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           password: _passwordController.text,
         );
 
-    if (success && mounted) {
+    if (!mounted) return;
+
+    if (result.success) {
+      AppToast.showSuccess(context, result.message);
       context.go('/');
-    } else if (mounted) {
+    } else {
+      AppToast.showError(context, result.message);
       // Auto-fade error message after 5 seconds
       _errorTimer?.cancel();
       _errorTimer = Timer(const Duration(seconds: 5), () {
@@ -573,120 +559,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                       decoration: _buildInputDecoration('Shop 12, Arcade Mall, MG Road', Icons.map_outlined),
                       validator: (v) =>
                           (v == null || v.trim().length < 3) ? 'Address must be at least 3 characters' : null,
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Latitude & Longitude (Coordinates) Row
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  _buildLabel('LATITUDE (-90 to 90)'),
-                                  if (_isGpsLocked)
-                                    GestureDetector(
-                                      onTap: () {
-                                        setState(() {
-                                          _isGpsLocked = false;
-                                          _locationStatusMessage = 'Manual entry mode. Edit coordinates below.';
-                                        });
-                                      },
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(bottom: 6),
-                                        child: Text(
-                                          'Unlock',
-                                          style: GoogleFonts.rajdhani(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: AppColors.primary,
-                                            decoration: TextDecoration.underline,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              TextFormField(
-                                controller: _latController,
-                                readOnly: _isGpsLocked,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                                style: GoogleFonts.rajdhani(
-                                  color: _isGpsLocked ? AppColors.textSecondary : AppColors.textPrimary,
-                                  fontSize: 14,
-                                ),
-                                decoration: _buildInputDecoration(
-                                  'e.g. 19.0760',
-                                  _isGpsLocked ? Icons.lock_outline : Icons.my_location,
-                                ),
-                                validator: (v) {
-                                  if (v == null || v.trim().isEmpty) return 'Required';
-                                  final n = double.tryParse(v.trim());
-                                  if (n == null || n < -90 || n > 90) return 'Invalid';
-                                  return null;
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  _buildLabel('LONGITUDE (-180 to 180)'),
-                                  if (_isGpsLocked)
-                                    GestureDetector(
-                                      onTap: () {
-                                        setState(() {
-                                          _isGpsLocked = false;
-                                          _locationStatusMessage = 'Manual entry mode. Edit coordinates below.';
-                                        });
-                                      },
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(bottom: 6),
-                                        child: Text(
-                                          'Unlock',
-                                          style: GoogleFonts.rajdhani(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.bold,
-                                            color: AppColors.primary,
-                                            decoration: TextDecoration.underline,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              TextFormField(
-                                controller: _lngController,
-                                readOnly: _isGpsLocked,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                                style: GoogleFonts.rajdhani(
-                                  color: _isGpsLocked ? AppColors.textSecondary : AppColors.textPrimary,
-                                  fontSize: 14,
-                                ),
-                                decoration: _buildInputDecoration(
-                                  'e.g. 72.8777',
-                                  _isGpsLocked ? Icons.lock_outline : Icons.explore_outlined,
-                                ),
-                                validator: (v) {
-                                  if (v == null || v.trim().isEmpty) return 'Required';
-                                  final n = double.tryParse(v.trim());
-                                  if (n == null || n < -180 || n > 180) return 'Invalid';
-                                  return null;
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
                     ),
                     const SizedBox(height: 14),
 

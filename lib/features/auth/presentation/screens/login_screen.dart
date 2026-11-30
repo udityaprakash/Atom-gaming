@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/app_toast.dart';
 import '../../../../shared/widgets/neon_button.dart';
 import '../../providers/auth_provider.dart';
 
@@ -52,14 +53,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final success = await ref.read(authNotifierProvider.notifier).login(
+    final result = await ref.read(authNotifierProvider.notifier).login(
           email: _emailController.text.trim(),
           password: _passwordController.text,
         );
 
-    if (success && mounted) {
+    if (!mounted) return;
+
+    if (result.success) {
+      AppToast.showSuccess(context, result.message);
       context.go('/');
-    } else if (mounted) {
+    } else {
+      AppToast.showError(context, result.message);
       // Auto-fade error message after 5 seconds
       _errorTimer?.cancel();
       _errorTimer = Timer(const Duration(seconds: 5), () {

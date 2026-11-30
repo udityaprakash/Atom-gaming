@@ -34,8 +34,19 @@ class AuthRepository {
     await (_db.delete(_db.appSettings)..where((t) => t.key.equals(key))).go();
   }
 
+  String _extractErrorMessage(Map<String, dynamic> data, int statusCode) {
+    String msg = data['message'] as String? ?? 'Request failed with status $statusCode';
+    if (data['errors'] is List && (data['errors'] as List).isNotEmpty) {
+      final err = (data['errors'] as List).first;
+      if (err is Map && err['message'] != null) {
+        msg = '$msg: ${err['message']}';
+      }
+    }
+    return msg;
+  }
+
   /// Signup a new merchant
-  Future<({AuthUser user, AuthSession auth})> signup({
+  Future<({AuthUser user, AuthSession auth, String message})> signup({
     required String ownerName,
     required String shopName,
     required String email,
@@ -74,17 +85,17 @@ class AuthRepository {
           ? resData['auth'] as Map<String, dynamic>
           : {'token': resData['token'] ?? ''};
       final auth = AuthSession.fromJson(authMap);
+      final message = data['message'] as String? ?? 'Account created successfully';
 
       await _handleLoginDataRetention(user.email, auth.token, user);
-      return (user: user, auth: auth);
+      return (user: user, auth: auth, message: message);
     } else {
-      final msg = data['message'] ?? 'Signup failed with status ${response.statusCode}';
-      throw Exception(msg);
+      throw Exception(_extractErrorMessage(data, response.statusCode));
     }
   }
 
   /// Login existing merchant
-  Future<({AuthUser user, AuthSession auth})> login({
+  Future<({AuthUser user, AuthSession auth, String message})> login({
     required String email,
     required String password,
   }) async {
@@ -109,12 +120,12 @@ class AuthRepository {
           ? resData['auth'] as Map<String, dynamic>
           : {'token': resData['token'] ?? ''};
       final auth = AuthSession.fromJson(authMap);
+      final message = data['message'] as String? ?? 'Login successful';
 
       await _handleLoginDataRetention(user.email, auth.token, user);
-      return (user: user, auth: auth);
+      return (user: user, auth: auth, message: message);
     } else {
-      final msg = data['message'] ?? 'Login failed with status ${response.statusCode}';
-      throw Exception(msg);
+      throw Exception(_extractErrorMessage(data, response.statusCode));
     }
   }
 
@@ -140,7 +151,7 @@ class AuthRepository {
   }
 
   /// Send OTP to merchant email for password reset
-  Future<void> forgotPassword(String email) async {
+  Future<String> forgotPassword(String email) async {
     final uri = Uri.parse('$baseUrl/forgot-password');
     final response = await _client.post(
       uri,
@@ -149,14 +160,15 @@ class AuthRepository {
     );
 
     final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      final msg = data['message'] ?? 'Failed to send OTP';
-      throw Exception(msg);
+    if (response.statusCode == 200) {
+      return data['message'] as String? ?? 'Password reset OTP has been sent successfully.';
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
     }
   }
 
   /// Reset password using OTP
-  Future<void> resetPassword({
+  Future<String> resetPassword({
     required String email,
     required String otp,
     required String newPassword,
@@ -173,9 +185,10 @@ class AuthRepository {
     );
 
     final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      final msg = data['message'] ?? 'Failed to reset password';
-      throw Exception(msg);
+    if (response.statusCode == 200) {
+      return data['message'] as String? ?? 'Password has been reset successfully.';
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
     }
   }
 

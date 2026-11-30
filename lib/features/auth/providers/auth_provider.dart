@@ -88,7 +88,7 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Merchant Signup
-  Future<bool> signup({
+  Future<({bool success, String message})> signup({
     required String ownerName,
     required String shopName,
     required String email,
@@ -118,16 +118,16 @@ class AuthNotifier extends Notifier<AuthState> {
         token: result.auth.token,
         errorMessage: null,
       );
-      return true;
+      return (success: true, message: result.message);
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return false;
+      return (success: false, message: cleanMsg);
     }
   }
 
   /// Merchant Login
-  Future<bool> login({
+  Future<({bool success, String message})> login({
     required String email,
     required String password,
   }) async {
@@ -145,47 +145,47 @@ class AuthNotifier extends Notifier<AuthState> {
         token: result.auth.token,
         errorMessage: null,
       );
-      return true;
+      return (success: true, message: result.message);
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return false;
+      return (success: false, message: cleanMsg);
     }
   }
 
   /// Forgot Password - Send OTP
-  Future<bool> forgotPassword(String email) async {
+  Future<({bool success, String message})> forgotPassword(String email) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      await _repo.forgotPassword(email);
+      final msg = await _repo.forgotPassword(email);
       state = state.copyWith(isLoading: false, errorMessage: null);
-      return true;
+      return (success: true, message: msg);
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return false;
+      return (success: false, message: cleanMsg);
     }
   }
 
   /// Reset Password with OTP
-  Future<bool> resetPassword({
+  Future<({bool success, String message})> resetPassword({
     required String email,
     required String otp,
     required String newPassword,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      await _repo.resetPassword(
+      final msg = await _repo.resetPassword(
         email: email,
         otp: otp,
         newPassword: newPassword,
       );
       state = state.copyWith(isLoading: false, errorMessage: null);
-      return true;
+      return (success: true, message: msg);
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return false;
+      return (success: false, message: cleanMsg);
     }
   }
 
