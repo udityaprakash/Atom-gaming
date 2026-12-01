@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/analytics/presentation/analytics_screen.dart';
+import '../../features/auth/models/auth_user.dart';
+import '../../features/auth/presentation/screens/email_otp_verification_screen.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/merchant_profile_screen.dart';
@@ -59,6 +61,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final loc = state.matchedLocation;
       final isAuthRoute = loc == '/login' ||
           loc == '/signup' ||
+          loc == '/verify-otp' ||
           loc == '/forgot-password' ||
           loc == '/reset-password';
 
@@ -87,6 +90,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SignupScreen(),
       ),
       GoRoute(
+        path: '/verify-otp',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => EmailOtpVerificationScreen(
+          initialEmail: state.uri.queryParameters['email'],
+          initialOtpTimer: state.extra is OtpTimer ? state.extra as OtpTimer : null,
+        ),
+      ),
+      GoRoute(
         path: '/forgot-password',
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const ForgotPasswordScreen(),
@@ -96,6 +107,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => OtpVerificationScreen(
           initialEmail: state.uri.queryParameters['email'],
+          initialOtpTimer: state.extra is OtpTimer ? state.extra as OtpTimer : null,
         ),
       ),
       GoRoute(
@@ -204,6 +216,14 @@ final appRouter = GoRouter(
       builder: (context, state) => const SignupScreen(),
     ),
     GoRoute(
+      path: '/verify-otp',
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => EmailOtpVerificationScreen(
+        initialEmail: state.uri.queryParameters['email'],
+        initialOtpTimer: state.extra is OtpTimer ? state.extra as OtpTimer : null,
+      ),
+    ),
+    GoRoute(
       path: '/forgot-password',
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const ForgotPasswordScreen(),
@@ -213,6 +233,7 @@ final appRouter = GoRouter(
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => OtpVerificationScreen(
         initialEmail: state.uri.queryParameters['email'],
+        initialOtpTimer: state.extra is OtpTimer ? state.extra as OtpTimer : null,
       ),
     ),
     GoRoute(

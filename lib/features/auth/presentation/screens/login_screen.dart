@@ -62,7 +62,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (result.success) {
       AppToast.showSuccess(context, result.message);
-      context.go('/');
+      if (result.requiresOtpVerification) {
+        context.push(
+          '/verify-otp?email=${Uri.encodeComponent(result.email)}',
+          extra: result.otpTimer,
+        );
+      } else {
+        context.go('/');
+      }
     } else {
       AppToast.showError(context, result.message);
       // Auto-fade error message after 5 seconds

@@ -88,7 +88,7 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Merchant Signup
-  Future<({bool success, String message})> signup({
+  Future<({bool success, bool requiresOtpVerification, String email, OtpTimer? otpTimer, String message})> signup({
     required String ownerName,
     required String shopName,
     required String email,
@@ -111,23 +111,52 @@ class AuthNotifier extends Notifier<AuthState> {
         password: password,
       );
 
+      if (result.isVerified && result.auth != null) {
+        state = state.copyWith(
+          isLoading: false,
+          isAuthenticated: true,
+          user: result.user,
+          token: result.auth!.token,
+          errorMessage: null,
+        );
+        return (
+          success: true,
+          requiresOtpVerification: false,
+          email: result.user.email,
+          otpTimer: null,
+          message: result.message,
+        );
+      }
+
       state = state.copyWith(
         isLoading: false,
-        isAuthenticated: true,
-        user: result.user,
-        token: result.auth.token,
+        isAuthenticated: false,
+        user: null,
+        token: null,
         errorMessage: null,
       );
-      return (success: true, message: result.message);
+      return (
+        success: true,
+        requiresOtpVerification: true,
+        email: result.user.email.isNotEmpty ? result.user.email : email.trim().toLowerCase(),
+        otpTimer: result.otpTimer,
+        message: result.message,
+      );
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return (success: false, message: cleanMsg);
+      return (
+        success: false,
+        requiresOtpVerification: false,
+        email: email.trim().toLowerCase(),
+        otpTimer: null,
+        message: cleanMsg,
+      );
     }
   }
 
   /// Merchant Login
-  Future<({bool success, String message})> login({
+  Future<({bool success, bool requiresOtpVerification, String email, OtpTimer? otpTimer, String message})> login({
     required String email,
     required String password,
   }) async {
@@ -138,6 +167,58 @@ class AuthNotifier extends Notifier<AuthState> {
         password: password,
       );
 
+      if (result.isVerified && result.auth != null) {
+        state = state.copyWith(
+          isLoading: false,
+          isAuthenticated: true,
+          user: result.user,
+          token: result.auth!.token,
+          errorMessage: null,
+        );
+        return (
+          success: true,
+          requiresOtpVerification: false,
+          email: result.user.email,
+          otpTimer: null,
+          message: result.message,
+        );
+      }
+
+      state = state.copyWith(
+        isLoading: false,
+        isAuthenticated: false,
+        user: null,
+        token: null,
+        errorMessage: null,
+      );
+      return (
+        success: true,
+        requiresOtpVerification: true,
+        email: result.user.email.isNotEmpty ? result.user.email : email.trim().toLowerCase(),
+        otpTimer: result.otpTimer,
+        message: result.message,
+      );
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return (
+        success: false,
+        requiresOtpVerification: false,
+        email: email.trim().toLowerCase(),
+        otpTimer: null,
+        message: cleanMsg,
+      );
+    }
+  }
+
+  /// Verify Email OTP (for Signup & Unverified Login)
+  Future<({bool success, String message})> verifyOtp({
+    required String email,
+    required String otp,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final result = await _repo.verifyOtp(email: email, otp: otp);
       state = state.copyWith(
         isLoading: false,
         isAuthenticated: true,
@@ -153,17 +234,30 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Resend Email Verification OTP
+  Future<({bool success, OtpTimer? otpTimer, String message})> resendOtp(String email) async {
+    state = state.copyWith(errorMessage: null);
+    try {
+      final result = await _repo.resendOtp(email);
+      return (success: true, otpTimer: result.otpTimer, message: result.message);
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(errorMessage: cleanMsg);
+      return (success: false, otpTimer: null, message: cleanMsg);
+    }
+  }
+
   /// Forgot Password - Send OTP
-  Future<({bool success, String message})> forgotPassword(String email) async {
+  Future<({bool success, OtpTimer? otpTimer, String message})> forgotPassword(String email) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      final msg = await _repo.forgotPassword(email);
+      final result = await _repo.forgotPassword(email);
       state = state.copyWith(isLoading: false, errorMessage: null);
-      return (success: true, message: msg);
+      return (success: true, otpTimer: result.otpTimer, message: result.message);
     } catch (e) {
       final cleanMsg = e.toString().replaceFirst('Exception: ', '');
       state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
-      return (success: false, message: cleanMsg);
+      return (success: false, otpTimer: null, message: cleanMsg);
     }
   }
 
@@ -190,13 +284,18 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// Refresh merchant profile from server
-  Future<void> refreshProfile() async {
+  Future<({bool success, String message})> refreshProfile() async {
     try {
-      final fresh = await _repo.getMe();
+      final fresh = await _repo.getMeWithMessage();
       if (fresh != null) {
-        state = state.copyWith(user: fresh);
+        state = state.copyWith(user: fresh.user);
+        return (success: true, message: fresh.message);
       }
-    } catch (_) {}
+      return (success: false, message: 'No active session to refresh.');
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      return (success: false, message: cleanMsg);
+    }
   }
 
   /// Clear transient error message

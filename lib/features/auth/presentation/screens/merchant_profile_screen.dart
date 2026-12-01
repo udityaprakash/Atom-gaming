@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../shared/widgets/app_toast.dart';
 import '../../../../shared/widgets/neon_button.dart';
 import '../../providers/auth_provider.dart';
 
@@ -18,15 +19,14 @@ class _MerchantProfileScreenState extends ConsumerState<MerchantProfileScreen> {
 
   Future<void> _refresh() async {
     setState(() => _isRefreshing = true);
-    await ref.read(authNotifierProvider.notifier).refreshProfile();
+    final result = await ref.read(authNotifierProvider.notifier).refreshProfile();
     if (mounted) {
       setState(() => _isRefreshing = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Merchant profile refreshed from cloud.'),
-          backgroundColor: AppColors.available,
-        ),
-      );
+      if (result.success) {
+        AppToast.showSuccess(context, result.message);
+      } else {
+        AppToast.showError(context, result.message);
+      }
     }
   }
 

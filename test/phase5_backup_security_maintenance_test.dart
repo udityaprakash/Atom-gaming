@@ -176,13 +176,24 @@ void main() {
   });
 
   group('Data Export Service Tests', () {
-    test('JSON database export generates valid schema structure', () async {
+    test('JSON database export generates valid schema structure and excludes sensitive auth/PIN keys', () async {
       await roomRepo.createRoom(
         roomName: 'Room Test Export',
         equipmentType: 'PS5',
         controllerCount: 2,
         hourlyRate: 180.0,
       );
+
+      final now = DateTime.now();
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(key: 'alarm_sound_enabled', value: 'true', updatedAt: now),
+          );
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(key: 'auth_token', value: 'secret-jwt', updatedAt: now),
+          );
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(key: 'security_pin_hash', value: 'secret-pin', updatedAt: now),
+          );
 
       final jsonStr = await DataExportService.exportAllToJson(db);
       expect(jsonStr, isNotEmpty);
@@ -196,6 +207,11 @@ void main() {
       expect(decoded.containsKey('sessions'), isTrue);
       expect(decoded.containsKey('payments'), isTrue);
       expect(decoded.containsKey('customers'), isTrue);
+
+      final exportedSettings = (decoded['settings'] as List).cast<Map<String, dynamic>>();
+      expect(exportedSettings.any((s) => s['key'] == 'alarm_sound_enabled'), isTrue);
+      expect(exportedSettings.any((s) => s['key'] == 'auth_token'), isFalse);
+      expect(exportedSettings.any((s) => s['key'] == 'security_pin_hash'), isFalse);
     });
 
     test('CSV exports generate valid RFC-style headers', () async {

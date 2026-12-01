@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/database/app_database.dart';
 import '../models/auth_user.dart';
@@ -7,10 +8,20 @@ import '../models/auth_user.dart';
 class AuthRepository {
   final AppDatabase _db;
   final http.Client _client;
+  final FlutterSecureStorage _secureStorage;
 
   static const String baseUrl = 'https://atom-gaming-backend.vercel.app/api/v1/auth';
+  static const String _tokenStorageKey = 'auth_token';
 
-  AuthRepository(this._db, [http.Client? client]) : _client = client ?? http.Client();
+  AuthRepository(
+    this._db, [
+    http.Client? client,
+    FlutterSecureStorage? secureStorage,
+  ])  : _client = client ?? http.Client(),
+        _secureStorage = secureStorage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(),
+            );
 
   // Database helper: Read setting
   Future<String?> _getSetting(String key) async {
@@ -45,8 +56,46 @@ class AuthRepository {
     return msg;
   }
 
+  /// Parse user, optional auth session, and optional OTP timer from signup/login responses.
+  Future<({AuthUser user, AuthSession? auth, OtpTimer? otpTimer, bool isVerified, String message})>
+      _parseAuthFlowResponse(Map<String, dynamic> data, String defaultMessage) async {
+    final resData = data['data'] as Map<String, dynamic>;
+    final user = AuthUser.fromJson(resData['user'] as Map<String, dynamic>);
+
+    final Map<String, dynamic>? authMap = resData['auth'] is Map<String, dynamic>
+        ? resData['auth'] as Map<String, dynamic>
+        : (resData['token'] != null ? {'token': resData['token']} : null);
+    final auth = (authMap != null && (authMap['token']?.toString().isNotEmpty ?? false))
+        ? AuthSession.fromJson(authMap)
+        : null;
+
+    OtpTimer? otpTimer;
+    if (resData['otpTimer'] is Map<String, dynamic>) {
+      otpTimer = OtpTimer.fromJson(resData['otpTimer'] as Map<String, dynamic>);
+    } else if (resData['expiresInSeconds'] != null ||
+        resData['expiresAt'] != null ||
+        resData['expiresInMinutes'] != null) {
+      otpTimer = OtpTimer.fromJson(resData);
+    }
+
+    final message = data['message'] as String? ?? defaultMessage;
+    final isVerifiedAndAuthenticated = user.verified && auth != null && auth.token.isNotEmpty;
+
+    if (isVerifiedAndAuthenticated) {
+      await _handleLoginDataRetention(user.email, auth.token, user);
+    }
+
+    return (
+      user: user,
+      auth: auth,
+      otpTimer: otpTimer,
+      isVerified: isVerifiedAndAuthenticated,
+      message: message,
+    );
+  }
+
   /// Signup a new merchant
-  Future<({AuthUser user, AuthSession auth, String message})> signup({
+  Future<({AuthUser user, AuthSession? auth, OtpTimer? otpTimer, bool isVerified, String message})> signup({
     required String ownerName,
     required String shopName,
     required String email,
@@ -79,23 +128,14 @@ class AuthRepository {
     final data = jsonDecode(response.body) as Map<String, dynamic>;
 
     if (response.statusCode == 200 || response.statusCode == 201) {
-      final resData = data['data'] as Map<String, dynamic>;
-      final user = AuthUser.fromJson(resData['user'] as Map<String, dynamic>);
-      final authMap = resData['auth'] is Map<String, dynamic>
-          ? resData['auth'] as Map<String, dynamic>
-          : {'token': resData['token'] ?? ''};
-      final auth = AuthSession.fromJson(authMap);
-      final message = data['message'] as String? ?? 'Account created successfully';
-
-      await _handleLoginDataRetention(user.email, auth.token, user);
-      return (user: user, auth: auth, message: message);
+      return _parseAuthFlowResponse(data, 'Account created successfully');
     } else {
       throw Exception(_extractErrorMessage(data, response.statusCode));
     }
   }
 
   /// Login existing merchant
-  Future<({AuthUser user, AuthSession auth, String message})> login({
+  Future<({AuthUser user, AuthSession? auth, OtpTimer? otpTimer, bool isVerified, String message})> login({
     required String email,
     required String password,
   }) async {
@@ -114,16 +154,64 @@ class AuthRepository {
     final data = jsonDecode(response.body) as Map<String, dynamic>;
 
     if (response.statusCode == 200) {
+      return _parseAuthFlowResponse(data, 'Login successful');
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
+    }
+  }
+
+  /// Verify email OTP and store returned Bearer JWT token
+  Future<({AuthUser user, AuthSession auth, String message})> verifyOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final uri = Uri.parse('$baseUrl/verify-otp');
+    final response = await _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email.trim().toLowerCase(),
+        'otp': otp.trim(),
+      }),
+    );
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode == 200) {
       final resData = data['data'] as Map<String, dynamic>;
       final user = AuthUser.fromJson(resData['user'] as Map<String, dynamic>);
       final authMap = resData['auth'] is Map<String, dynamic>
           ? resData['auth'] as Map<String, dynamic>
           : {'token': resData['token'] ?? ''};
       final auth = AuthSession.fromJson(authMap);
-      final message = data['message'] as String? ?? 'Login successful';
+      if (auth.token.isEmpty) {
+        throw Exception('Verification succeeded, but no auth token was returned.');
+      }
+      final message = data['message'] as String? ?? 'Email verified successfully.';
 
       await _handleLoginDataRetention(user.email, auth.token, user);
       return (user: user, auth: auth, message: message);
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
+    }
+  }
+
+  /// Resend email verification OTP
+  Future<({OtpTimer otpTimer, String message})> resendOtp(String email) async {
+    final uri = Uri.parse('$baseUrl/resend-otp');
+    final response = await _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email.trim().toLowerCase()}),
+    );
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode == 200) {
+      final resData = data['data'] is Map<String, dynamic>
+          ? data['data'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final otpTimer = OtpTimer.fromJson(resData);
+      final message = data['message'] as String? ?? 'Verification OTP resent successfully.';
+      return (otpTimer: otpTimer, message: message);
     } else {
       throw Exception(_extractErrorMessage(data, response.statusCode));
     }
@@ -143,15 +231,26 @@ class AuthRepository {
       debugPrint('Same or initial login email ($normalizedCurrent). Preserving local data.');
     }
 
-    // Persist login state and user metadata
+    // Persist login state and user metadata; store Bearer token in hardware-backed secure storage
     await _setSetting('last_logged_in_email', normalizedCurrent);
-    await _setSetting('auth_token', token);
+    await _saveToken(token);
     await _setSetting('auth_user', jsonEncode(user.toJson()));
     await _setSetting('is_logged_in', 'true');
   }
 
+  Future<void> _saveToken(String token) async {
+    await _secureStorage.write(key: _tokenStorageKey, value: token);
+    // Remove any legacy plaintext copy from SQLite
+    await _removeSetting(_tokenStorageKey);
+  }
+
+  Future<void> _deleteToken() async {
+    await _secureStorage.delete(key: _tokenStorageKey);
+    await _removeSetting(_tokenStorageKey);
+  }
+
   /// Send OTP to merchant email for password reset
-  Future<String> forgotPassword(String email) async {
+  Future<({OtpTimer? otpTimer, String message})> forgotPassword(String email) async {
     final uri = Uri.parse('$baseUrl/forgot-password');
     final response = await _client.post(
       uri,
@@ -161,7 +260,16 @@ class AuthRepository {
 
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode == 200) {
-      return data['message'] as String? ?? 'Password reset OTP has been sent successfully.';
+      final resData = data['data'] is Map<String, dynamic>
+          ? data['data'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final otpTimer = (resData['expiresInSeconds'] != null ||
+              resData['expiresAt'] != null ||
+              resData['expiresInMinutes'] != null)
+          ? OtpTimer.fromJson(resData)
+          : null;
+      final message = data['message'] as String? ?? 'Password reset OTP has been sent successfully.';
+      return (otpTimer: otpTimer, message: message);
     } else {
       throw Exception(_extractErrorMessage(data, response.statusCode));
     }
@@ -192,9 +300,9 @@ class AuthRepository {
     }
   }
 
-  /// Fetch merchant profile from backend
-  Future<AuthUser?> getMe() async {
-    final token = await _getSetting('auth_token');
+  /// Fetch merchant profile from backend along with the backend response message
+  Future<({AuthUser user, String message})?> getMeWithMessage() async {
+    final token = await getStoredToken();
     if (token == null || token.isEmpty) return null;
 
     final uri = Uri.parse('$baseUrl/me');
@@ -206,19 +314,31 @@ class AuthRepository {
       },
     );
 
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       final user = AuthUser.fromJson((data['data'] as Map<String, dynamic>)['user'] as Map<String, dynamic>);
       await _setSetting('auth_user', jsonEncode(user.toJson()));
-      return user;
+      final message = data['message'] as String? ?? 'Merchant profile refreshed.';
+      return (user: user, message: message);
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
     }
-    return null;
+  }
+
+  /// Fetch merchant profile from backend (silent background helper)
+  Future<AuthUser?> getMe() async {
+    try {
+      final res = await getMeWithMessage();
+      return res?.user;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Check whether user is currently logged in locally
   Future<bool> isLoggedIn() async {
     final status = await _getSetting('is_logged_in');
-    final token = await _getSetting('auth_token');
+    final token = await getStoredToken();
     return status == 'true' && token != null && token.isNotEmpty;
   }
 
@@ -235,9 +355,20 @@ class AuthRepository {
     return null;
   }
 
-  /// Retrieve locally stored auth token
+  /// Retrieve locally stored auth token from encrypted secure storage
+  /// (and transparently migrate any legacy SQLite token if present).
   Future<String?> getStoredToken() async {
-    return await _getSetting('auth_token');
+    final secureToken = await _secureStorage.read(key: _tokenStorageKey);
+    if (secureToken != null && secureToken.isNotEmpty) {
+      return secureToken;
+    }
+
+    final legacyToken = await _getSetting(_tokenStorageKey);
+    if (legacyToken != null && legacyToken.isNotEmpty) {
+      await _saveToken(legacyToken);
+      return legacyToken;
+    }
+    return null;
   }
 
   /// Retrieve last logged in email
@@ -246,11 +377,11 @@ class AuthRepository {
   }
 
   /// Logout merchant:
-  /// - Clear active auth session
+  /// - Clear active auth session from encrypted storage
   /// - DO NOT wipe local database!
   /// - KEEPS last_logged_in_email!
   Future<void> logout() async {
-    await _removeSetting('auth_token');
+    await _deleteToken();
     await _removeSetting('auth_user');
     await _setSetting('is_logged_in', 'false');
     debugPrint('User logged out. Database preserved.');

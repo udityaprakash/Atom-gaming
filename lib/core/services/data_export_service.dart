@@ -8,6 +8,15 @@ import '../database/app_database.dart';
 class DataExportService {
   DataExportService._();
 
+  /// Auth, identity, and security keys that must never be exported into backup files.
+  static const Set<String> _excludedSettingKeys = {
+    'auth_token',
+    'auth_user',
+    'is_logged_in',
+    'last_logged_in_email',
+    'security_pin_hash',
+  };
+
   /// Exports complete SQLite database state into a structured JSON string
   static Future<String> exportAllToJson(AppDatabase db) async {
     final rooms = await db.select(db.rooms).get();
@@ -106,11 +115,13 @@ class DataExportService {
         'notes': res.notes,
         'createdAt': res.createdAt.toIso8601String(),
       }).toList(),
-      'settings': settings.map((st) => {
-        'key': st.key,
-        'value': st.value,
-        'updatedAt': st.updatedAt.toIso8601String(),
-      }).toList(),
+      'settings': settings
+          .where((st) => !_excludedSettingKeys.contains(st.key))
+          .map((st) => {
+            'key': st.key,
+            'value': st.value,
+            'updatedAt': st.updatedAt.toIso8601String(),
+          }).toList(),
     };
 
     return const JsonEncoder.withIndent('  ').convert(exportMap);

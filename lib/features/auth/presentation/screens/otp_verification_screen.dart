@@ -6,12 +6,19 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/app_toast.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../models/auth_user.dart';
 import '../../providers/auth_provider.dart';
+import '../widgets/otp_countdown_banner.dart';
 
 class OtpVerificationScreen extends ConsumerStatefulWidget {
   final String? initialEmail;
+  final OtpTimer? initialOtpTimer;
 
-  const OtpVerificationScreen({super.key, this.initialEmail});
+  const OtpVerificationScreen({
+    super.key,
+    this.initialEmail,
+    this.initialOtpTimer,
+  });
 
   @override
   ConsumerState<OtpVerificationScreen> createState() => _OtpVerificationScreenState();
@@ -24,6 +31,7 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
+  OtpTimer? _otpTimer;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _isResending = false;
@@ -33,6 +41,7 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
   void initState() {
     super.initState();
     _emailController = TextEditingController(text: widget.initialEmail ?? '');
+    _otpTimer = widget.initialOtpTimer;
     _emailController.addListener(_onFieldChanged);
     _otpController.addListener(_onFieldChanged);
     _newPasswordController.addListener(_onFieldChanged);
@@ -117,7 +126,12 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
     setState(() => _isResending = true);
     final result = await ref.read(authNotifierProvider.notifier).forgotPassword(email);
     if (mounted) {
-      setState(() => _isResending = false);
+      setState(() {
+        _isResending = false;
+        if (result.success && result.otpTimer != null) {
+          _otpTimer = result.otpTimer;
+        }
+      });
       if (result.success) {
         AppToast.showSuccess(context, result.message);
       } else {
@@ -202,7 +216,13 @@ class _OtpVerificationScreenState extends ConsumerState<OtpVerificationScreen> {
                         color: AppColors.textMuted,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 18),
+
+                    // Live OTP Expiration Timer Banner
+                    if (_otpTimer != null) ...[
+                      OtpCountdownBanner(otpTimer: _otpTimer),
+                      const SizedBox(height: 18),
+                    ],
 
                     // Error Banner
                     if (authState.errorMessage != null) ...[

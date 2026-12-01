@@ -55,7 +55,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     if (result.success) {
       AppToast.showSuccess(context, result.message);
       ref.read(authNotifierProvider.notifier).clearError();
-      context.push('/reset-password?email=${Uri.encodeComponent(email)}');
+      context.push(
+        '/reset-password?email=${Uri.encodeComponent(email)}',
+        extra: result.otpTimer,
+      );
     } else {
       AppToast.showError(context, result.message);
       _errorTimer?.cancel();

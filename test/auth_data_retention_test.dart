@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:atom/core/database/app_database.dart';
@@ -13,6 +14,7 @@ void main() {
     late AppDatabase db;
 
     setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
       db = AppDatabase(NativeDatabase.memory());
     });
 
@@ -178,7 +180,7 @@ void main() {
       expect(lastEmail, equals('new_owner@atom.com'));
     });
 
-    test('4. JSON Parsing: Handles integer id from Postgres serial without type cast error', () {
+    test('4. JSON Parsing: Handles integer id, verified flag, and OtpTimer', () {
       final jsonMap = {
         'id': 101, // Integer id from Postgres SERIAL
         'ownerName': 'Marcus Fenix',
@@ -190,6 +192,7 @@ void main() {
           'latitude': 34.0522,
           'longitude': -118.2437,
         },
+        'verified': true,
         'isActive': true,
         'createdAt': '2026-11-29T12:00:00Z',
         'updatedAt': '2026-11-29T12:00:00Z',
@@ -198,6 +201,7 @@ void main() {
       final user = AuthUser.fromJson(jsonMap);
       expect(user.id, equals('101'));
       expect(user.ownerName, equals('Marcus Fenix'));
+      expect(user.verified, isTrue);
       expect(user.address.latitude, equals(34.0522));
 
       final sessionMap = {
@@ -207,6 +211,279 @@ void main() {
       };
       final session = AuthSession.fromJson(sessionMap);
       expect(session.expiresIn, equals('86400'));
+
+      final timer = OtpTimer.fromJson({
+        'expiresInMinutes': 10,
+        'expiresInSeconds': 600,
+        'expiresAt': '2026-12-01T06:28:00.000Z',
+      });
+      expect(timer.expiresInMinutes, equals(10));
+      expect(timer.expiresInSeconds, equals(600));
+      expect(timer.expiresAt, isNotNull);
+    });
+
+    test('5. Unverified Signup returns otpTimer, isVerified=false, and does not persist login', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.url.path, endsWith('/signup'));
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 201,
+            'message': 'Account created. Verification OTP sent to email.',
+            'data': {
+              'user': {
+                'id': 42,
+                'ownerName': 'Alice Walker',
+                'shopName': 'Walker Lounge',
+                'email': 'alice@walker.com',
+                'phoneNumber': '+1-555-0199',
+                'address': {
+                  'verbalAddress': '120 Market St',
+                  'latitude': 37.7937,
+                  'longitude': -122.3965,
+                },
+                'verified': false,
+                'isActive': true,
+              },
+              'otpTimer': {
+                'expiresInMinutes': 10,
+                'expiresInSeconds': 600,
+                'expiresAt': '2026-12-01T06:28:00.000Z',
+              },
+            },
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      final result = await repo.signup(
+        ownerName: 'Alice Walker',
+        shopName: 'Walker Lounge',
+        email: 'alice@walker.com',
+        phoneNumber: '+1-555-0199',
+        verbalAddress: '120 Market St',
+        latitude: 37.7937,
+        longitude: -122.3965,
+        password: 'Password@123',
+      );
+
+      expect(result.isVerified, isFalse);
+      expect(result.auth, isNull);
+      expect(result.otpTimer, isNotNull);
+      expect(result.otpTimer!.expiresInSeconds, equals(600));
+      expect(await repo.isLoggedIn(), isFalse);
+      expect(await repo.getStoredToken(), isNull);
+    });
+
+    test('6. Unverified Login returns otpTimer, isVerified=false, and does not wipe DB before OTP verification', () async {
+      final now = DateTime.now();
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(
+              key: 'last_logged_in_email',
+              value: 'prev@atom.com',
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.rooms).insert(RoomsCompanion.insert(
+            id: 'keep-until-verified',
+            roomName: 'Preserved Room',
+            equipmentType: 'PS5',
+            hourlyRate: 200,
+            createdAt: now,
+            updatedAt: now,
+          ));
+
+      final mockClient = MockClient((request) async {
+        expect(request.url.path, endsWith('/login'));
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'Email not verified. Verification OTP sent.',
+            'data': {
+              'user': {
+                'id': 77,
+                'ownerName': 'Unverified User',
+                'shopName': 'Arena X',
+                'email': 'unverified@atom.com',
+                'phoneNumber': '9999999999',
+                'address': {
+                  'verbalAddress': 'MG Road',
+                  'latitude': 12.9,
+                  'longitude': 77.6,
+                },
+                'verified': false,
+                'isActive': true,
+              },
+              'otpTimer': {
+                'expiresInMinutes': 10,
+                'expiresInSeconds': 600,
+                'expiresAt': '2026-12-01T06:28:00.000Z',
+              },
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      final result = await repo.login(email: 'unverified@atom.com', password: 'Password@123');
+
+      expect(result.isVerified, isFalse);
+      expect(result.auth, isNull);
+      expect(result.otpTimer?.expiresInMinutes, equals(10));
+      expect(await repo.isLoggedIn(), isFalse);
+
+      // Local room from previous user should NOT be wiped yet because OTP hasn't been verified
+      final rooms = await db.select(db.rooms).get();
+      expect(rooms.any((r) => r.id == 'keep-until-verified'), isTrue);
+    });
+
+    test('7. verifyOtp stores Bearer token and wipes old user data when verified email differs', () async {
+      final now = DateTime.now();
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(
+              key: 'last_logged_in_email',
+              value: 'old@atom.com',
+              updatedAt: now,
+            ),
+          );
+      await db.into(db.rooms).insert(RoomsCompanion.insert(
+            id: 'old-room',
+            roomName: 'Old Room',
+            equipmentType: 'PC',
+            hourlyRate: 150,
+            createdAt: now,
+            updatedAt: now,
+          ));
+
+      final mockClient = MockClient((request) async {
+        expect(request.url.path, endsWith('/verify-otp'));
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['email'], equals('alice@walker.com'));
+        expect(body['otp'], equals('492817'));
+
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'Email verified successfully.',
+            'data': {
+              'user': {
+                'id': 42,
+                'ownerName': 'Alice Walker',
+                'shopName': 'Walker Lounge',
+                'email': 'alice@walker.com',
+                'phoneNumber': '+1-555-0199',
+                'address': {
+                  'verbalAddress': '120 Market St',
+                  'latitude': 37.7937,
+                  'longitude': -122.3965,
+                },
+                'verified': true,
+                'isActive': true,
+              },
+              'auth': {
+                'token': 'verified-bearer-jwt',
+                'expiresIn': 'never',
+                'tokenType': 'Bearer',
+              },
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      final result = await repo.verifyOtp(email: 'alice@walker.com', otp: '492817');
+
+      expect(result.user.verified, isTrue);
+      expect(result.auth.token, equals('verified-bearer-jwt'));
+      expect(await repo.isLoggedIn(), isTrue);
+      expect(await repo.getStoredToken(), equals('verified-bearer-jwt'));
+      expect(await repo.getLastLoggedInEmail(), equals('alice@walker.com'));
+
+      final rooms = await db.select(db.rooms).get();
+      expect(rooms.any((r) => r.id == 'old-room'), isFalse);
+    });
+
+    test('8. resendOtp & forgotPassword parse OtpTimer and message', () async {
+      final mockClient = MockClient((request) async {
+        if (request.url.path.endsWith('/resend-otp')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'message': 'Verification OTP resent.',
+              'data': {
+                'email': 'alice@walker.com',
+                'expiresInMinutes': 10,
+                'expiresInSeconds': 600,
+                'expiresAt': '2026-12-01T06:28:00.000Z',
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'Reset OTP sent.',
+            'data': {
+              'email': 'alice@walker.com',
+              'verified': false,
+              'expiresInMinutes': 15,
+              'expiresInSeconds': 900,
+              'expiresAt': '2026-12-01T06:33:00.000Z',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      final resend = await repo.resendOtp('alice@walker.com');
+      expect(resend.message, equals('Verification OTP resent.'));
+      expect(resend.otpTimer.expiresInSeconds, equals(600));
+
+      final forgot = await repo.forgotPassword('alice@walker.com');
+      expect(forgot.message, equals('Reset OTP sent.'));
+      expect(forgot.otpTimer?.expiresInMinutes, equals(15));
+      expect(forgot.otpTimer?.expiresInSeconds, equals(900));
+    });
+
+    test('9. Token Security: Bearer token is stored in FlutterSecureStorage, not SQLite, and legacy tokens migrate', () async {
+      final now = DateTime.now();
+      // Seed a legacy plaintext token in SQLite
+      await db.into(db.appSettings).insertOnConflictUpdate(
+            AppSettingsCompanion.insert(
+              key: 'auth_token',
+              value: 'legacy-sqlite-jwt',
+              updatedAt: now,
+            ),
+          );
+
+      const storage = FlutterSecureStorage();
+      final repo = AuthRepository(db, null, storage);
+
+      // Reading migrates legacy token into secure storage and removes SQLite row
+      final migrated = await repo.getStoredToken();
+      expect(migrated, equals('legacy-sqlite-jwt'));
+      expect(await storage.read(key: 'auth_token'), equals('legacy-sqlite-jwt'));
+      final sqliteRow = await (db.select(db.appSettings)..where((t) => t.key.equals('auth_token'))).getSingleOrNull();
+      expect(sqliteRow, isNull);
+
+      // Logout removes token from both secure storage and SQLite
+      await repo.logout();
+      expect(await repo.getStoredToken(), isNull);
+      expect(await storage.read(key: 'auth_token'), isNull);
     });
   });
 }
