@@ -43,6 +43,32 @@ class CustomerRepository {
 
   CustomerRepository(this._db);
 
+  /// Fetches a single page of customers ONLY (no per-customer session stats queries).
+  /// Customer gaming history and stats are loaded lazily when a customer is selected.
+  Future<List<Customer>> getCustomersPage({
+    String? searchQuery,
+    int limit = 25,
+    int offset = 0,
+  }) async {
+    final query = _db.select(_db.customers);
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      final term = '%${searchQuery.trim().toLowerCase()}%';
+      query.where((t) => t.name.lower().like(term) | t.phone.like(term));
+    }
+    query
+      ..orderBy([(t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc)])
+      ..limit(limit, offset: offset);
+    return query.get();
+  }
+
+  /// Lightweight total customer count for quota checks.
+  Future<int> getCustomersCount() async {
+    final countExp = _db.customers.id.count();
+    final query = _db.selectOnly(_db.customers)..addColumns([countExp]);
+    final row = await query.getSingle();
+    return row.read(countExp) ?? 0;
+  }
+
   /// Streams all customers along with their calculated statistics
   Stream<List<CustomerWithStats>> watchCustomersWithStats({String? searchQuery}) {
     final query = _db.select(_db.customers);
@@ -69,35 +95,50 @@ class CustomerRepository {
     });
   }
 
-  /// Calculates real-time statistics for a specific customer
+  /// Calculates real-time statistics for a specific customer using SQL aggregates.
   Future<CustomerWithStats> getCustomerStats(String customerId) async {
-    final customer = await (_db.select(_db.customers)..where((t) => t.id.equals(customerId))).getSingle();
+    final customer = await (_db.select(_db.customers)
+          ..where((t) => t.id.equals(customerId)))
+        .getSingle();
 
-    final sessions = await (_db.select(_db.sessions)
-          ..where((t) => t.customerId.equals(customerId))
-          ..orderBy([(t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)]))
-        .get();
+    final countExp = _db.sessions.id.count();
+    final durSumExp = _db.sessions.totalDurationSeconds.sum();
+    final lastVisitExp = _db.sessions.startedAt.max();
 
-    int totalDurationSeconds = 0;
+    final baseRow = await (_db.selectOnly(_db.sessions)
+          ..addColumns([countExp, durSumExp, lastVisitExp])
+          ..where(_db.sessions.customerId.equals(customerId)))
+        .getSingle();
+
+    final totalVisits = baseRow.read(countExp) ?? 0;
+    final totalDurationSeconds = baseRow.read(durSumExp) ?? 0;
+    final lastVisit = baseRow.read(lastVisitExp);
+
     double totalSpent = 0.0;
     double outstandingDebt = 0.0;
-    DateTime? lastVisit;
 
-    if (sessions.isNotEmpty) {
-      lastVisit = sessions.first.startedAt;
-      for (final s in sessions) {
-        totalDurationSeconds += s.totalDurationSeconds;
-        if (s.paymentStatus == AppConstants.paymentPaid) {
-          totalSpent += s.totalAmount;
-        } else if (s.paymentStatus == AppConstants.paymentUnpaid) {
-          outstandingDebt += s.totalAmount;
+    if (totalVisits > 0) {
+      final sumAmountExp = _db.sessions.totalAmount.sum();
+      final groupedRows = await (_db.selectOnly(_db.sessions)
+            ..addColumns([_db.sessions.paymentStatus, sumAmountExp])
+            ..where(_db.sessions.customerId.equals(customerId))
+            ..groupBy([_db.sessions.paymentStatus]))
+          .get();
+
+      for (final row in groupedRows) {
+        final status = row.read(_db.sessions.paymentStatus);
+        final sum = row.read(sumAmountExp) ?? 0.0;
+        if (status == AppConstants.paymentPaid) {
+          totalSpent = sum;
+        } else if (status == AppConstants.paymentUnpaid) {
+          outstandingDebt = sum;
         }
       }
     }
 
     return CustomerWithStats(
       customer: customer,
-      totalVisits: sessions.length,
+      totalVisits: totalVisits,
       totalDuration: Duration(seconds: totalDurationSeconds),
       totalSpent: totalSpent,
       outstandingDebt: outstandingDebt,
@@ -105,43 +146,73 @@ class CustomerRepository {
     );
   }
 
-  /// Fetches all historical sessions for a given customer with room details
-  Future<List<CustomerSessionSummary>> getCustomerSessions(String customerId) async {
+  /// Fetches a paginated slice of historical sessions for a customer using batched lookups.
+  Future<List<CustomerSessionSummary>> getCustomerSessionsPage({
+    required String customerId,
+    int limit = 25,
+    int offset = 0,
+  }) async {
     final sessions = await (_db.select(_db.sessions)
           ..where((t) => t.customerId.equals(customerId))
-          ..orderBy([(t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)]))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)
+          ])
+          ..limit(limit, offset: offset))
         .get();
 
-    final list = <CustomerSessionSummary>[];
-    for (final s in sessions) {
-      // Find latest segment for room details
-      final segment = await (_db.select(_db.sessionSegments)
-            ..where((t) => t.sessionId.equals(s.id))
-            ..orderBy([(t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)])
-            ..limit(1))
-          .getSingleOrNull();
+    if (sessions.isEmpty) return const [];
 
-      Room? room;
-      if (segment != null) {
-        room = await (_db.select(_db.rooms)..where((t) => t.id.equals(segment.roomId))).getSingleOrNull();
-      }
+    final sessionIds = sessions.map((s) => s.id).toList();
 
-      final payment = await (_db.select(_db.payments)
-            ..where((t) => t.sessionId.equals(s.id))
-            ..orderBy([(t) => OrderingTerm(expression: t.createdAt, mode: OrderingMode.desc)])
-            ..limit(1))
-          .getSingleOrNull();
+    final segments = await (_db.select(_db.sessionSegments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)
+          ]))
+        .get();
+    final latestSegBySession = <String, SessionSegment>{};
+    for (final seg in segments) {
+      latestSegBySession.putIfAbsent(seg.sessionId, () => seg);
+    }
 
-      list.add(CustomerSessionSummary(
+    final roomIds =
+        latestSegBySession.values.map((s) => s.roomId).toSet().toList();
+    final rooms = roomIds.isEmpty
+        ? const <Room>[]
+        : await (_db.select(_db.rooms)..where((t) => t.id.isIn(roomIds))).get();
+    final roomById = {for (final r in rooms) r.id: r};
+
+    final payments = await (_db.select(_db.payments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.createdAt, mode: OrderingMode.desc)
+          ]))
+        .get();
+    final latestPayBySession = <String, Payment>{};
+    for (final p in payments) {
+      latestPayBySession.putIfAbsent(p.sessionId, () => p);
+    }
+
+    return sessions.map((s) {
+      final seg = latestSegBySession[s.id];
+      final room = seg != null ? roomById[seg.roomId] : null;
+      return CustomerSessionSummary(
         session: s,
         roomName: room?.roomName ?? 'Gaming Room',
         equipmentType: room?.equipmentType ?? 'Console',
-        hourlyRateSnapshot: segment?.hourlyRateSnapshot ?? 0.0,
-        payment: payment,
-      ));
-    }
+        hourlyRateSnapshot: seg?.hourlyRateSnapshot ?? 0.0,
+        payment: latestPayBySession[s.id],
+      );
+    }).toList();
+  }
 
-    return list;
+  /// Fetches all historical sessions for a given customer with room details
+  Future<List<CustomerSessionSummary>> getCustomerSessions(String customerId) async {
+    return getCustomerSessionsPage(
+      customerId: customerId,
+      limit: 100000,
+      offset: 0,
+    );
   }
 
   Future<String> createCustomer({

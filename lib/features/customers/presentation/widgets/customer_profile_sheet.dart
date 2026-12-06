@@ -2,23 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/database/app_database.dart';
 import '../../../../core/services/security_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../../sessions/providers/session_provider.dart';
-import '../../data/customer_repository.dart';
 import '../../providers/customer_provider.dart';
 import 'add_edit_customer_dialog.dart';
 
 class CustomerProfileSheet extends ConsumerWidget {
-  final CustomerWithStats customerWithStats;
+  final Customer customer;
 
-  const CustomerProfileSheet({super.key, required this.customerWithStats});
+  const CustomerProfileSheet({super.key, required this.customer});
 
-  Future<void> _handleDeleteCustomer(BuildContext context, WidgetRef ref) async {
-    final customer = customerWithStats.customer;
-    final sessionCount = customerWithStats.totalVisits;
+  Future<void> _handleDeleteCustomer(
+      BuildContext context, WidgetRef ref, int sessionCount) async {
     final security = ref.read(securityServiceProvider);
 
     final String warningMsg = sessionCount > 0
@@ -35,6 +34,7 @@ class CustomerProfileSheet extends ConsumerWidget {
 
     if (confirmed == true && context.mounted) {
       await ref.read(customerRepositoryProvider).deleteCustomer(customer.id);
+      await ref.read(paginatedCustomersProvider.notifier).refresh();
       if (context.mounted) {
         Navigator.pop(context); // close profile sheet
         ScaffoldMessenger.of(context).showSnackBar(
@@ -54,8 +54,11 @@ class CustomerProfileSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final customer = customerWithStats.customer;
-    final sessionsAsync = ref.watch(customerSessionsFamilyProvider(customer.id));
+    final statsAsync = ref.watch(customerStatsFamilyProvider(customer.id));
+    final pagedSessions =
+        ref.watch(paginatedCustomerSessionsProvider(customer.id));
+    final stats = statsAsync.value;
+    final totalVisits = stats?.totalVisits ?? 0;
 
     return Container(
       decoration: const BoxDecoration(
@@ -120,18 +123,20 @@ class CustomerProfileSheet extends ConsumerWidget {
                   IconButton(
                     icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
                     tooltip: 'Edit Customer',
-                    onPressed: () {
+                    onPressed: () async {
                       Navigator.pop(context);
-                      showDialog(
+                      await showDialog(
                         context: context,
                         builder: (_) => AddEditCustomerDialog(customer: customer),
                       );
+                      await ref.read(paginatedCustomersProvider.notifier).refresh();
                     },
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline, color: AppColors.error),
                     tooltip: 'Delete Customer',
-                    onPressed: () => _handleDeleteCustomer(context, ref),
+                    onPressed: () =>
+                        _handleDeleteCustomer(context, ref, totalVisits),
                   ),
                 ],
               ),
@@ -168,13 +173,13 @@ class CustomerProfileSheet extends ConsumerWidget {
 
           const SizedBox(height: 16),
 
-          // Lifetime Statistics Grid
+          // Lifetime Statistics Grid (lazily loaded on customer selection)
           Row(
             children: [
               Expanded(
                 child: _buildMetricTile(
                   'TOTAL VISITS',
-                  '${customerWithStats.totalVisits}',
+                  stats != null ? '${stats.totalVisits}' : '...',
                   Icons.sports_esports,
                   AppColors.primary,
                 ),
@@ -183,7 +188,9 @@ class CustomerProfileSheet extends ConsumerWidget {
               Expanded(
                 child: _buildMetricTile(
                   'HOURS PLAYED',
-                  TimeFormatter.formatDurationHuman(customerWithStats.totalDuration),
+                  stats != null
+                      ? TimeFormatter.formatDurationHuman(stats.totalDuration)
+                      : '...',
                   Icons.timer,
                   AppColors.secondary,
                 ),
@@ -196,7 +203,9 @@ class CustomerProfileSheet extends ConsumerWidget {
               Expanded(
                 child: _buildMetricTile(
                   'CASH SPENT',
-                  CurrencyFormatter.format(customerWithStats.totalSpent),
+                  stats != null
+                      ? CurrencyFormatter.format(stats.totalSpent)
+                      : '...',
                   Icons.payments,
                   AppColors.available,
                 ),
@@ -205,9 +214,13 @@ class CustomerProfileSheet extends ConsumerWidget {
               Expanded(
                 child: _buildMetricTile(
                   'OUTSTANDING DEBT',
-                  CurrencyFormatter.format(customerWithStats.outstandingDebt),
+                  stats != null
+                      ? CurrencyFormatter.format(stats.outstandingDebt)
+                      : '...',
                   Icons.warning_amber,
-                  customerWithStats.outstandingDebt > 0 ? AppColors.occupied : AppColors.textMuted,
+                  (stats?.outstandingDebt ?? 0) > 0
+                      ? AppColors.occupied
+                      : AppColors.textMuted,
                 ),
               ),
             ],
@@ -229,7 +242,7 @@ class CustomerProfileSheet extends ConsumerWidget {
                 ),
               ),
               Text(
-                '${customerWithStats.totalVisits} sessions',
+                stats != null ? '${stats.totalVisits} sessions' : 'Loading...',
                 style: GoogleFonts.rajdhani(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -244,34 +257,71 @@ class CustomerProfileSheet extends ConsumerWidget {
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(context).size.height * 0.35,
             ),
-            child: sessionsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              ),
-              error: (e, _) => Center(
-                child: Text('Error loading history: $e', style: const TextStyle(color: AppColors.error)),
-              ),
-              data: (sessions) {
+            child: Builder(
+              builder: (context) {
+                if (pagedSessions.isInitialLoading) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary),
+                  );
+                }
+                if (pagedSessions.error != null && pagedSessions.items.isEmpty) {
+                  return Center(
+                    child: Text(
+                      'Error loading history: ${pagedSessions.error}',
+                      style: const TextStyle(color: AppColors.error),
+                    ),
+                  );
+                }
+
+                final sessions = pagedSessions.items;
                 if (sessions.isEmpty) {
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(20),
                       child: Text(
                         'No recorded sessions yet for this customer.',
-                        style: GoogleFonts.rajdhani(color: AppColors.textMuted, fontSize: 13),
+                        style: GoogleFonts.rajdhani(
+                            color: AppColors.textMuted, fontSize: 13),
                       ),
                     ),
                   );
                 }
 
-                return ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: sessions.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final item = sessions[index];
-                    final session = item.session;
-                    final isPaid = session.paymentStatus == AppConstants.paymentPaid;
+                final itemCount =
+                    sessions.length + (pagedSessions.isLoadingMore ? 1 : 0);
+
+                return NotificationListener<ScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.metrics.pixels >=
+                        notification.metrics.maxScrollExtent - 150) {
+                      ref
+                          .read(paginatedCustomerSessionsProvider(customer.id)
+                              .notifier)
+                          .loadMore();
+                    }
+                    return false;
+                  },
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: itemCount,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      if (index >= sessions.length) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Center(
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        );
+                      }
+                      final item = sessions[index];
+                      final session = item.session;
+                      final isPaid =
+                          session.paymentStatus == AppConstants.paymentPaid;
 
                     return Container(
                       padding: const EdgeInsets.all(10),
@@ -381,8 +431,13 @@ class CustomerProfileSheet extends ConsumerWidget {
                                     sessionId: session.id,
                                     amountCollected: session.totalAmount,
                                   );
-                                  ref.invalidate(customerSessionsFamilyProvider(customer.id));
-                                  ref.invalidate(customersWithStatsStreamProvider);
+                                  await ref
+                                      .read(paginatedCustomerSessionsProvider(
+                                              customer.id)
+                                          .notifier)
+                                      .refresh();
+                                  ref.invalidate(customerStatsFamilyProvider(customer.id));
+                                  await ref.read(paginatedCustomersProvider.notifier).refresh();
                                 }
                               },
                             ),
@@ -391,6 +446,7 @@ class CustomerProfileSheet extends ConsumerWidget {
                       ),
                     );
                   },
+                ),
                 );
               },
             ),

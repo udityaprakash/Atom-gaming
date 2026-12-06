@@ -107,37 +107,52 @@ class AnalyticsRepository {
 
   AnalyticsRepository(this._db);
 
-  /// Computes overall financial overview for a given date range
+  /// Computes overall financial overview for a given date range using SQL aggregates.
   Future<AnalyticsOverviewData> getFinancialOverview({
     DateTime? startDate,
     DateTime? endDate,
   }) async {
-    final query = _db.select(_db.sessions)..where((t) => t.status.equals(AppConstants.sessionCompleted));
+    final countExp = _db.sessions.id.count();
+    final durSumExp = _db.sessions.totalDurationSeconds.sum();
+    final amtSumExp = _db.sessions.totalAmount.sum();
+
+    final query = _db.selectOnly(_db.sessions)
+      ..addColumns([_db.sessions.paymentStatus, countExp, durSumExp, amtSumExp])
+      ..where(_db.sessions.status.equals(AppConstants.sessionCompleted))
+      ..groupBy([_db.sessions.paymentStatus]);
+
     if (startDate != null) {
-      query.where((t) => t.startedAt.isBiggerOrEqualValue(startDate));
+      query.where(_db.sessions.startedAt.isBiggerOrEqualValue(startDate));
     }
     if (endDate != null) {
-      query.where((t) => t.startedAt.isSmallerOrEqualValue(endDate));
+      query.where(_db.sessions.startedAt.isSmallerOrEqualValue(endDate));
     }
 
-    final sessions = await query.get();
+    final rows = await query.get();
 
     double totalBilled = 0.0;
     double actualCash = 0.0;
     double unpaidDebt = 0.0;
     int totalDurationSeconds = 0;
+    int totalSessions = 0;
 
-    for (final s in sessions) {
-      totalBilled += s.totalAmount;
-      totalDurationSeconds += s.totalDurationSeconds;
-      if (s.paymentStatus == AppConstants.paymentPaid) {
-        actualCash += s.totalAmount;
+    for (final row in rows) {
+      final status = row.read(_db.sessions.paymentStatus);
+      final count = row.read(countExp) ?? 0;
+      final durSum = row.read(durSumExp) ?? 0;
+      final amtSum = row.read(amtSumExp) ?? 0.0;
+
+      totalSessions += count;
+      totalDurationSeconds += durSum;
+      totalBilled += amtSum;
+
+      if (status == AppConstants.paymentPaid) {
+        actualCash += amtSum;
       } else {
-        unpaidDebt += s.totalAmount;
+        unpaidDebt += amtSum;
       }
     }
 
-    final totalSessions = sessions.length;
     final avgDuration = totalSessions > 0
         ? Duration(seconds: totalDurationSeconds ~/ totalSessions)
         : Duration.zero;
@@ -217,40 +232,53 @@ class AnalyticsRepository {
   /// Calculates revenue data points for the last [days] (default 7 days for trend chart)
   Future<List<DailyRevenueDataPoint>> getDailyRevenueTrend({int days = 7}) async {
     final now = DateTime.now();
-    final list = <DailyRevenueDataPoint>[];
+    final firstDay = now.subtract(Duration(days: days - 1));
+    final rangeStart = DateTime(firstDay.year, firstDay.month, firstDay.day);
+    final rangeEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
 
+    final billedByDay = <DateTime, double>{};
+    final collectedByDay = <DateTime, double>{};
+
+    // Fetch only needed columns across the entire date window (2 queries instead of 2*days)
+    final sessionRows = await (_db.selectOnly(_db.sessions)
+          ..addColumns([_db.sessions.startedAt, _db.sessions.totalAmount])
+          ..where(_db.sessions.status.equals(AppConstants.sessionCompleted) &
+              _db.sessions.startedAt.isBiggerOrEqualValue(rangeStart) &
+              _db.sessions.startedAt.isSmallerOrEqualValue(rangeEnd)))
+        .get();
+
+    for (final row in sessionRows) {
+      final startedAt = row.read(_db.sessions.startedAt);
+      final amount = row.read(_db.sessions.totalAmount) ?? 0.0;
+      if (startedAt != null) {
+        final dayKey = DateTime(startedAt.year, startedAt.month, startedAt.day);
+        billedByDay[dayKey] = (billedByDay[dayKey] ?? 0.0) + amount;
+      }
+    }
+
+    final paymentRows = await (_db.selectOnly(_db.payments)
+          ..addColumns([_db.payments.paidAt, _db.payments.amountCollected])
+          ..where(_db.payments.paidAt.isBiggerOrEqualValue(rangeStart) &
+              _db.payments.paidAt.isSmallerOrEqualValue(rangeEnd)))
+        .get();
+
+    for (final row in paymentRows) {
+      final paidAt = row.read(_db.payments.paidAt);
+      final collected = row.read(_db.payments.amountCollected) ?? 0.0;
+      if (paidAt != null) {
+        final dayKey = DateTime(paidAt.year, paidAt.month, paidAt.day);
+        collectedByDay[dayKey] = (collectedByDay[dayKey] ?? 0.0) + collected;
+      }
+    }
+
+    final list = <DailyRevenueDataPoint>[];
     for (int i = days - 1; i >= 0; i--) {
       final day = now.subtract(Duration(days: i));
       final dayStart = DateTime(day.year, day.month, day.day);
-      final dayEnd = DateTime(day.year, day.month, day.day, 23, 59, 59);
-
-      // Sessions completed on this day
-      final sessions = await (_db.select(_db.sessions)
-            ..where((t) => t.status.equals(AppConstants.sessionCompleted) &
-                           t.startedAt.isBiggerOrEqualValue(dayStart) &
-                           t.startedAt.isSmallerOrEqualValue(dayEnd)))
-          .get();
-
-      double billed = 0.0;
-      for (final s in sessions) {
-        billed += s.totalAmount;
-      }
-
-      // Cash collected on this day
-      final payments = await (_db.select(_db.payments)
-            ..where((t) => t.paidAt.isBiggerOrEqualValue(dayStart) &
-                           t.paidAt.isSmallerOrEqualValue(dayEnd)))
-          .get();
-
-      double collected = 0.0;
-      for (final p in payments) {
-        collected += p.amountCollected;
-      }
-
       list.add(DailyRevenueDataPoint(
         date: dayStart,
-        billedAmount: billed,
-        cashCollected: collected,
+        billedAmount: billedByDay[dayStart] ?? 0.0,
+        cashCollected: collectedByDay[dayStart] ?? 0.0,
       ));
     }
 
@@ -301,23 +329,29 @@ class AnalyticsRepository {
 
   /// Computes business insights (peak hour, top room, weekday vs weekend revenue)
   Future<BusinessInsightsData> getBusinessInsights() async {
-    final sessions = await (_db.select(_db.sessions)
-          ..where((t) => t.status.equals(AppConstants.sessionCompleted)))
+    final sessionRows = await (_db.selectOnly(_db.sessions)
+          ..addColumns([_db.sessions.startedAt, _db.sessions.totalAmount])
+          ..where(_db.sessions.status.equals(AppConstants.sessionCompleted)))
         .get();
 
     final hourDistribution = List<int>.filled(24, 0);
     double weekdayRev = 0.0;
     double weekendRev = 0.0;
 
-    for (final s in sessions) {
-      final hour = s.startedAt.hour;
+    for (final row in sessionRows) {
+      final startedAt = row.read(_db.sessions.startedAt);
+      final totalAmount = row.read(_db.sessions.totalAmount) ?? 0.0;
+      if (startedAt == null) continue;
+
+      final hour = startedAt.hour;
       hourDistribution[hour]++;
 
       // 6 is Saturday, 7 is Sunday
-      if (s.startedAt.weekday == DateTime.saturday || s.startedAt.weekday == DateTime.sunday) {
-        weekendRev += s.totalAmount;
+      if (startedAt.weekday == DateTime.saturday ||
+          startedAt.weekday == DateTime.sunday) {
+        weekendRev += totalAmount;
       } else {
-        weekdayRev += s.totalAmount;
+        weekdayRev += totalAmount;
       }
     }
 
@@ -351,49 +385,57 @@ class AnalyticsRepository {
     );
   }
 
-  /// Generates the Daily Cash Drawer Closing Report
+  /// Generates the Daily Cash Drawer Closing Report using SQL aggregates & join.
   Future<DailyCashClosingReport> getDailyCashClosing([DateTime? targetDate]) async {
     final date = targetDate ?? DateTime.now();
     final dayStart = DateTime(date.year, date.month, date.day);
     final dayEnd = DateTime(date.year, date.month, date.day, 23, 59, 59);
 
-    // 1. Sessions completed today
-    final todaySessions = await (_db.select(_db.sessions)
-          ..where((t) => t.status.equals(AppConstants.sessionCompleted) &
-                         t.startedAt.isBiggerOrEqualValue(dayStart) &
-                         t.startedAt.isSmallerOrEqualValue(dayEnd)))
+    // 1. Sessions completed today (aggregated by paymentStatus)
+    final countExp = _db.sessions.id.count();
+    final sumAmountExp = _db.sessions.totalAmount.sum();
+    final sessionGroups = await (_db.selectOnly(_db.sessions)
+          ..addColumns([_db.sessions.paymentStatus, countExp, sumAmountExp])
+          ..where(_db.sessions.status.equals(AppConstants.sessionCompleted) &
+              _db.sessions.startedAt.isBiggerOrEqualValue(dayStart) &
+              _db.sessions.startedAt.isSmallerOrEqualValue(dayEnd))
+          ..groupBy([_db.sessions.paymentStatus]))
         .get();
 
     double totalBilledToday = 0.0;
     double todayUnpaidDebt = 0.0;
+    int sessionsCountToday = 0;
 
-    for (final s in todaySessions) {
-      totalBilledToday += s.totalAmount;
-      if (s.paymentStatus == AppConstants.paymentUnpaid) {
-        todayUnpaidDebt += s.totalAmount;
+    for (final row in sessionGroups) {
+      final status = row.read(_db.sessions.paymentStatus);
+      final count = row.read(countExp) ?? 0;
+      final sum = row.read(sumAmountExp) ?? 0.0;
+      sessionsCountToday += count;
+      totalBilledToday += sum;
+      if (status == AppConstants.paymentUnpaid) {
+        todayUnpaidDebt += sum;
       }
     }
 
-    // 2. All payments collected today
-    final todayPayments = await (_db.select(_db.payments)
-          ..where((t) => t.paidAt.isBiggerOrEqualValue(dayStart) &
-                         t.paidAt.isSmallerOrEqualValue(dayEnd)))
+    // 2. All payments collected today joined with session startedAt (single query)
+    final joinedPayments = await (_db.select(_db.payments).join([
+      leftOuterJoin(
+          _db.sessions, _db.sessions.id.equalsExp(_db.payments.sessionId)),
+    ])
+          ..where(_db.payments.paidAt.isBiggerOrEqualValue(dayStart) &
+              _db.payments.paidAt.isSmallerOrEqualValue(dayEnd)))
         .get();
 
     double cashTodaySessions = 0.0;
     double cashPastUnpaid = 0.0;
 
-    for (final p in todayPayments) {
-      final session = await (_db.select(_db.sessions)..where((t) => t.id.equals(p.sessionId))).getSingleOrNull();
-      if (session != null) {
-        if (session.startedAt.isBefore(dayStart)) {
-          // Collected from a past unpaid session
-          cashPastUnpaid += p.amountCollected;
-        } else {
-          cashTodaySessions += p.amountCollected;
-        }
+    for (final row in joinedPayments) {
+      final payment = row.readTable(_db.payments);
+      final session = row.readTableOrNull(_db.sessions);
+      if (session != null && session.startedAt.isBefore(dayStart)) {
+        cashPastUnpaid += payment.amountCollected;
       } else {
-        cashTodaySessions += p.amountCollected;
+        cashTodaySessions += payment.amountCollected;
       }
     }
 
@@ -406,7 +448,7 @@ class AnalyticsRepository {
       totalCashInDrawer: totalCash,
       todayUnpaidDebtAccrued: todayUnpaidDebt,
       totalBilledToday: totalBilledToday,
-      sessionsCountToday: todaySessions.length,
+      sessionsCountToday: sessionsCountToday,
     );
   }
 }

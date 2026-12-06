@@ -1302,6 +1302,102 @@ class SessionRepository {
     );
   }
 
+  /// Lightweight live count of unpaid completed sessions for tab badge.
+  Stream<int> watchUnpaidSessionsCount() {
+    final countExp = _db.sessions.id.count();
+    final query = _db.selectOnly(_db.sessions)
+      ..addColumns([countExp])
+      ..where(_db.sessions.status.equals(AppConstants.sessionCompleted) &
+          _db.sessions.paymentStatus.equals(AppConstants.paymentUnpaid));
+    return query.watchSingle().map((row) => row.read(countExp) ?? 0);
+  }
+
+  /// Fetches a single page of unpaid completed sessions using batch queries.
+  Future<List<UnpaidSessionItem>> getUnpaidSessionsPage({
+    int limit = 25,
+    int offset = 0,
+  }) async {
+    final query = _db.select(_db.sessions).join([
+      leftOuterJoin(
+          _db.customers, _db.customers.id.equalsExp(_db.sessions.customerId)),
+    ])
+      ..where(_db.sessions.status.equals(AppConstants.sessionCompleted) &
+          _db.sessions.paymentStatus.equals(AppConstants.paymentUnpaid))
+      ..orderBy([
+        OrderingTerm(expression: _db.sessions.endedAt, mode: OrderingMode.desc)
+      ])
+      ..limit(limit, offset: offset);
+
+    final rows = await query.get();
+    if (rows.isEmpty) return const [];
+
+    final sessionIds =
+        rows.map((r) => r.readTable(_db.sessions).id).toList();
+    final gameIds = rows
+        .map((r) => r.readTable(_db.sessions).gameId)
+        .whereType<String>()
+        .toSet()
+        .toList();
+
+    final segments = await (_db.select(_db.sessionSegments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc)
+          ]))
+        .get();
+    final latestSegmentBySession = <String, SessionSegment>{};
+    for (final seg in segments) {
+      latestSegmentBySession.putIfAbsent(seg.sessionId, () => seg);
+    }
+
+    final roomIds = latestSegmentBySession.values
+        .map((s) => s.roomId)
+        .toSet()
+        .toList();
+    final rooms = roomIds.isEmpty
+        ? const <Room>[]
+        : await (_db.select(_db.rooms)..where((t) => t.id.isIn(roomIds))).get();
+    final roomById = {for (final r in rooms) r.id: r};
+
+    final games = gameIds.isEmpty
+        ? const <Game>[]
+        : await (_db.select(_db.games)..where((t) => t.id.isIn(gameIds))).get();
+    final gameById = {for (final g in games) g.id: g};
+
+    final payments = await (_db.select(_db.payments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.createdAt, mode: OrderingMode.desc)
+          ]))
+        .get();
+    final latestPaymentBySession = <String, Payment>{};
+    for (final p in payments) {
+      latestPaymentBySession.putIfAbsent(p.sessionId, () => p);
+    }
+
+    final list = <UnpaidSessionItem>[];
+    for (final row in rows) {
+      final session = row.readTable(_db.sessions);
+      final customer = row.readTableOrNull(_db.customers);
+      final lastSeg = latestSegmentBySession[session.id];
+      final room = lastSeg != null ? roomById[lastSeg.roomId] : null;
+      if (room == null) continue;
+
+      list.add(
+        UnpaidSessionItem(
+          session: session,
+          customer: customer,
+          room: room,
+          game: session.gameId != null ? gameById[session.gameId!] : null,
+          payment: latestPaymentBySession[session.id],
+          endedAt: session.endedAt ?? session.scheduledEndAt,
+          amountDue: session.totalAmount,
+        ),
+      );
+    }
+    return list;
+  }
+
   /// Watch all completed sessions with outstanding UNPAID dues
   Stream<List<UnpaidSessionItem>> watchUnpaidSessions() {
     final query = _db.select(_db.sessions).join([
@@ -1413,6 +1509,130 @@ class SessionRepository {
         todayUnpaidDues: todayUnpaidDues,
       );
     });
+  }
+
+  /// Fetches a single page of completed session history with SQL-level filtering
+  /// and batched child lookups (zero N+1 queries).
+  Future<List<HistoricalSessionItem>> getSessionHistoryPage({
+    DateTime? startDate,
+    DateTime? endDate,
+    String? paymentStatus, // ALL, PAID, UNPAID
+    String? roomId,
+    String? searchQuery,
+    int limit = 25,
+    int offset = 0,
+  }) async {
+    final query = _db.select(_db.sessions).join([
+      leftOuterJoin(
+          _db.customers, _db.customers.id.equalsExp(_db.sessions.customerId)),
+    ])
+      ..where(_db.sessions.status.equals(AppConstants.sessionCompleted));
+
+    if (startDate != null) {
+      query.where(_db.sessions.startedAt.isBiggerOrEqualValue(startDate));
+    }
+    if (endDate != null) {
+      query.where(_db.sessions.startedAt.isSmallerOrEqualValue(endDate));
+    }
+    if (paymentStatus != null && paymentStatus != 'ALL') {
+      query.where(_db.sessions.paymentStatus.equals(paymentStatus));
+    }
+    if (roomId != null && roomId.isNotEmpty) {
+      query.where(
+        existsQuery(
+          _db.select(_db.sessionSegments)
+            ..where((seg) =>
+                seg.sessionId.equalsExp(_db.sessions.id) &
+                seg.roomId.equals(roomId)),
+        ),
+      );
+    }
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      final term = '%${searchQuery.trim().toLowerCase()}%';
+      query.where(
+        _db.sessions.id.lower().like(term) |
+            _db.customers.name.lower().like(term) |
+            _db.customers.phone.like(term),
+      );
+    }
+
+    query
+      ..orderBy([
+        OrderingTerm(
+            expression: _db.sessions.startedAt, mode: OrderingMode.desc)
+      ])
+      ..limit(limit, offset: offset);
+
+    final rows = await query.get();
+    if (rows.isEmpty) return const [];
+
+    final sessionIds =
+        rows.map((r) => r.readTable(_db.sessions).id).toList();
+
+    final segments = await (_db.select(_db.sessionSegments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.asc)
+          ]))
+        .get();
+    final segmentsBySession = <String, List<SessionSegment>>{};
+    final roomIds = <String>{};
+    for (final seg in segments) {
+      segmentsBySession.putIfAbsent(seg.sessionId, () => []).add(seg);
+      roomIds.add(seg.roomId);
+    }
+
+    final rooms = roomIds.isEmpty
+        ? const <Room>[]
+        : await (_db.select(_db.rooms)
+              ..where((t) => t.id.isIn(roomIds.toList())))
+            .get();
+    final roomById = {for (final r in rooms) r.id: r};
+
+    final payments = await (_db.select(_db.payments)
+          ..where((t) => t.sessionId.isIn(sessionIds))
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.createdAt, mode: OrderingMode.desc)
+          ]))
+        .get();
+    final latestPaymentBySession = <String, Payment>{};
+    for (final p in payments) {
+      latestPaymentBySession.putIfAbsent(p.sessionId, () => p);
+    }
+
+    final extensions = await (_db.select(_db.sessionExtensions)
+          ..where((t) => t.sessionId.isIn(sessionIds)))
+        .get();
+    final extensionCountBySession = <String, int>{};
+    for (final ext in extensions) {
+      extensionCountBySession[ext.sessionId] =
+          (extensionCountBySession[ext.sessionId] ?? 0) + 1;
+    }
+
+    final list = <HistoricalSessionItem>[];
+    for (final row in rows) {
+      final session = row.readTable(_db.sessions);
+      final customer = row.readTableOrNull(_db.customers);
+      final segs = segmentsBySession[session.id] ?? const <SessionSegment>[];
+
+      final sessionRooms = <Room>[];
+      for (final seg in segs) {
+        final r = roomById[seg.roomId];
+        if (r != null && !sessionRooms.any((x) => x.id == r.id)) {
+          sessionRooms.add(r);
+        }
+      }
+
+      list.add(HistoricalSessionItem(
+        session: session,
+        customer: customer,
+        segments: segs,
+        rooms: sessionRooms,
+        payment: latestPaymentBySession[session.id],
+        extensionCount: extensionCountBySession[session.id] ?? 0,
+      ));
+    }
+    return list;
   }
 
   /// Streams completed sessions for permanent history with multi-faceted filtering

@@ -1,15 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../core/database/app_database.dart';
 import '../../../core/services/security_service.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/time_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
 import '../../access/models/access_entitlements.dart';
 import '../../access/presentation/widgets/feature_gate.dart';
 import '../../access/providers/access_provider.dart';
-import '../data/customer_repository.dart';
 import '../providers/customer_provider.dart';
 import 'widgets/add_edit_customer_dialog.dart';
 import 'widgets/customer_profile_sheet.dart';
@@ -23,16 +21,33 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   final _searchController = TextEditingController();
+  final _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 250) {
+      ref.read(paginatedCustomersProvider.notifier).loadMore();
+    }
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final customersAsync = ref.watch(customersWithStatsStreamProvider);
+    final pagedState = ref.watch(paginatedCustomersProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -48,8 +63,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
           IconButton(
             icon: const Icon(Icons.person_add_alt_1, color: AppColors.primary),
             tooltip: 'Add Customer',
-            onPressed: () {
-              final currentCount = customersAsync.value?.length ?? 0;
+            onPressed: () async {
+              final currentCount = await ref
+                  .read(customerRepositoryProvider)
+                  .getCustomersCount();
+              if (!context.mounted) return;
               final maxCustomers =
                   ref.read(accessLimitsProvider).maxCustomers;
               if (currentCount >= maxCustomers) {
@@ -61,10 +79,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                 );
                 return;
               }
-              showDialog(
+              await showDialog(
                 context: context,
                 builder: (_) => const AddEditCustomerDialog(),
               );
+              await ref.read(paginatedCustomersProvider.notifier).refresh();
             },
           ),
         ],
@@ -106,16 +125,25 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             ),
           ),
 
-          // Customers List
+          // Customers List (25-item infinite scroll, zero session queries until tapped)
           Expanded(
-            child: customersAsync.when(
-              data: (customers) {
+            child: Builder(
+              builder: (context) {
+                if (pagedState.isInitialLoading) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (pagedState.error != null && pagedState.items.isEmpty) {
+                  return Center(child: Text('Error: ${pagedState.error}'));
+                }
+
+                final customers = pagedState.items;
                 if (customers.isEmpty) {
                   return Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.people_outline, size: 48, color: AppColors.textMuted),
+                        const Icon(Icons.people_outline,
+                            size: 48, color: AppColors.textMuted),
                         const SizedBox(height: 12),
                         Text(
                           'No Customers Found',
@@ -137,18 +165,36 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   );
                 }
 
-                return ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: customers.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final item = customers[index];
-                    return _buildCustomerCard(context, item);
-                  },
+                final itemCount =
+                    customers.length + (pagedState.isLoadingMore ? 1 : 0);
+
+                return RefreshIndicator(
+                  onRefresh: () =>
+                      ref.read(paginatedCustomersProvider.notifier).refresh(),
+                  child: ListView.separated(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    itemCount: itemCount,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      if (index >= customers.length) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        );
+                      }
+                      return _buildCustomerCard(context, customers[index]);
+                    },
+                  ),
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Error: $err')),
             ),
           ),
         ],
@@ -157,10 +203,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     );
   }
 
-  Widget _buildCustomerCard(BuildContext context, CustomerWithStats item) {
-    final customer = item.customer;
-    final hasDebt = item.outstandingDebt > 0;
-
+  Widget _buildCustomerCard(BuildContext context, Customer customer) {
     return InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: () {
@@ -168,97 +211,66 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
           context: context,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
-          builder: (_) => CustomerProfileSheet(customerWithStats: item),
+          builder: (_) => CustomerProfileSheet(customer: customer),
         );
       },
       child: GlassCard(
         padding: const EdgeInsets.all(14),
-        borderColor: hasDebt ? AppColors.occupied.withValues(alpha: 0.6) : AppColors.cardBorder,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        borderColor: AppColors.cardBorder,
+        child: Row(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundColor: AppColors.primary.withValues(alpha: 0.2),
-                      child: Text(
-                        customer.name.isNotEmpty ? customer.name[0].toUpperCase() : 'C',
-                        style: GoogleFonts.orbitron(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          customer.name,
-                          style: GoogleFonts.rajdhani(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        if (customer.phone != null && customer.phone!.isNotEmpty)
-                          Text(
-                            customer.phone!,
-                            style: GoogleFonts.rajdhani(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: AppColors.primary.withValues(alpha: 0.2),
+              child: Text(
+                customer.name.isNotEmpty ? customer.name[0].toUpperCase() : 'C',
+                style: GoogleFonts.orbitron(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.bold,
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (hasDebt)
-                      Container(
-                        margin: const EdgeInsets.only(right: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppColors.occupied.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppColors.occupied),
-                        ),
-                        child: Text(
-                          'DUE: ${CurrencyFormatter.format(item.outstandingDebt)}',
-                          style: GoogleFonts.orbitron(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.occupied,
-                          ),
-                        ),
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.error),
-                      tooltip: 'Delete Customer',
-                      onPressed: () => _confirmDeleteCustomer(context, ref, item),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 10),
-            const Divider(color: AppColors.cardBorder, height: 1),
-            const SizedBox(height: 8),
-
-            // Statistics Row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _buildStatPill('Visits', '${item.totalVisits}', Icons.sports_esports),
-                _buildStatPill('Hours', TimeFormatter.formatDurationHuman(item.totalDuration), Icons.timer),
-                _buildStatPill('Spent', CurrencyFormatter.format(item.totalSpent), Icons.payments),
-              ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    customer.name,
+                    style: GoogleFonts.rajdhani(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  if (customer.phone != null && customer.phone!.isNotEmpty)
+                    Text(
+                      customer.phone!,
+                      style: GoogleFonts.rajdhani(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  if (customer.notes != null && customer.notes!.isNotEmpty)
+                    Text(
+                      customer.notes!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.rajdhani(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 18, color: AppColors.textMuted),
+            IconButton(
+              icon: const Icon(Icons.delete_outline,
+                  size: 18, color: AppColors.error),
+              tooltip: 'Delete Customer',
+              onPressed: () => _confirmDeleteCustomer(context, ref, customer),
             ),
           ],
         ),
@@ -266,30 +278,13 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     );
   }
 
-  Widget _buildStatPill(String label, String value, IconData icon) {
-    return Row(
-      children: [
-        Icon(icon, size: 13, color: AppColors.textMuted),
-        const SizedBox(width: 4),
-        Text(
-          '$label: ',
-          style: GoogleFonts.rajdhani(fontSize: 11, color: AppColors.textMuted),
-        ),
-        Text(
-          value,
-          style: GoogleFonts.rajdhani(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _confirmDeleteCustomer(BuildContext context, WidgetRef ref, CustomerWithStats item) async {
-    final customer = item.customer;
-    final sessionCount = item.totalVisits;
+  Future<void> _confirmDeleteCustomer(
+      BuildContext context, WidgetRef ref, Customer customer) async {
+    final stats = await ref
+        .read(customerRepositoryProvider)
+        .getCustomerStats(customer.id);
+    if (!context.mounted) return;
+    final sessionCount = stats.totalVisits;
     final security = ref.read(securityServiceProvider);
 
     final String warningMsg = sessionCount > 0
@@ -306,6 +301,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
 
     if (confirmed == true && context.mounted) {
       await ref.read(customerRepositoryProvider).deleteCustomer(customer.id);
+      await ref.read(paginatedCustomersProvider.notifier).refresh();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

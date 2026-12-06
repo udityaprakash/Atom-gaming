@@ -28,14 +28,14 @@ class SessionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activeSessionsAsync = ref.watch(activeRoomSessionsStreamProvider);
-    final unpaidSessionsAsync = ref.watch(unpaidSessionsStreamProvider);
+    final unpaidCountAsync = ref.watch(unpaidSessionsCountStreamProvider);
 
     final activeCount = activeSessionsAsync.maybeWhen(
       data: (list) => list.length,
       orElse: () => 0,
     );
-    final unpaidCount = unpaidSessionsAsync.maybeWhen(
-      data: (list) => list.length,
+    final unpaidCount = unpaidCountAsync.maybeWhen(
+      data: (count) => count,
       orElse: () => 0,
     );
 
@@ -106,7 +106,7 @@ class SessionsScreen extends ConsumerWidget {
             _buildActiveSessionsTab(context, ref, activeSessionsAsync),
 
             // Tab 2: Unpaid Sessions
-            _buildUnpaidSessionsTab(context, ref, unpaidSessionsAsync),
+            _buildUnpaidSessionsTab(context, ref),
 
             // Tab 3: Session History
             _buildHistoryTab(context, ref),
@@ -163,55 +163,47 @@ class SessionsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildUnpaidSessionsTab(
-    BuildContext context,
-    WidgetRef ref,
-    AsyncValue<List<UnpaidSessionItem>> unpaidSessionsAsync,
-  ) {
-    return unpaidSessionsAsync.when(
-      data: (unpaidSessions) {
-        if (unpaidSessions.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.check_circle_outline, size: 48, color: AppColors.available),
-                const SizedBox(height: 12),
-                Text(
-                  'Zero Outstanding Dues',
-                  style: GoogleFonts.orbitron(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'All completed sessions are settled in cash.',
-                  style: GoogleFonts.rajdhani(color: AppColors.textMuted),
-                ),
-              ],
-            ),
-          );
-        }
+  Widget _buildUnpaidSessionsTab(BuildContext context, WidgetRef ref) {
+    final unpaidState = ref.watch(paginatedUnpaidSessionsProvider);
 
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: unpaidSessions.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            final item = unpaidSessions[index];
-            return _buildUnpaidSessionCard(context, ref, item);
-          },
-        );
-      },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(child: Text('Error: $err')),
+    return _InfiniteScrollList<UnpaidSessionItem>(
+      state: unpaidState,
+      onLoadMore: () =>
+          ref.read(paginatedUnpaidSessionsProvider.notifier).loadMore(),
+      onRefresh: () =>
+          ref.read(paginatedUnpaidSessionsProvider.notifier).refresh(),
+      padding: const EdgeInsets.all(16),
+      spacing: 12,
+      emptyWidget: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.check_circle_outline,
+                size: 48, color: AppColors.available),
+            const SizedBox(height: 12),
+            Text(
+              'Zero Outstanding Dues',
+              style: GoogleFonts.orbitron(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'All completed sessions are settled in cash.',
+              style: GoogleFonts.rajdhani(color: AppColors.textMuted),
+            ),
+          ],
+        ),
+      ),
+      itemBuilder: (context, item) =>
+          _buildUnpaidSessionCard(context, ref, item),
     );
   }
 
   Widget _buildHistoryTab(BuildContext context, WidgetRef ref) {
-    final historyAsync = ref.watch(sessionHistoryStreamProvider);
+    final historyState = ref.watch(paginatedSessionHistoryProvider);
     final datePreset = ref.watch(sessionHistoryDatePresetProvider);
     final paymentStatus = ref.watch(sessionHistoryPaymentStatusProvider);
     final selectedRoomId = ref.watch(sessionHistoryRoomIdProvider);
@@ -354,47 +346,41 @@ class SessionsScreen extends ConsumerWidget {
           ),
         ),
 
-        // History Content
+        // History Content (25-item infinite scroll)
         Expanded(
-          child: historyAsync.when(
-            data: (history) {
-              if (history.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.history_toggle_off, size: 48, color: AppColors.textMuted),
-                      const SizedBox(height: 12),
-                      Text(
-                        'No Historical Sessions',
-                        style: GoogleFonts.orbitron(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Completed sessions will automatically appear here.',
-                        style: GoogleFonts.rajdhani(color: AppColors.textMuted),
-                      ),
-                    ],
+          child: _InfiniteScrollList<HistoricalSessionItem>(
+            state: historyState,
+            onLoadMore: () =>
+                ref.read(paginatedSessionHistoryProvider.notifier).loadMore(),
+            onRefresh: () =>
+                ref.read(paginatedSessionHistoryProvider.notifier).refresh(),
+            padding: const EdgeInsets.all(16),
+            spacing: 10,
+            emptyWidget: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.history_toggle_off,
+                      size: 48, color: AppColors.textMuted),
+                  const SizedBox(height: 12),
+                  Text(
+                    'No Historical Sessions',
+                    style: GoogleFonts.orbitron(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
-                );
-              }
-
-              return ListView.separated(
-                padding: const EdgeInsets.all(16),
-                itemCount: history.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final item = history[index];
-                  return _buildHistoryCard(context, ref, item);
-                },
-              );
-            },
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) => Center(child: Text('Error: $err')),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Completed sessions will automatically appear here.',
+                    style: GoogleFonts.rajdhani(color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+            itemBuilder: (context, item) =>
+                _buildHistoryCard(context, ref, item),
           ),
         ),
       ],
@@ -1154,6 +1140,97 @@ class SessionsScreen extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Seamless infinite-scroll list with no visible pagination UI or counters.
+class _InfiniteScrollList<T> extends StatefulWidget {
+  final PaginatedListState<T> state;
+  final VoidCallback onLoadMore;
+  final Future<void> Function() onRefresh;
+  final EdgeInsets padding;
+  final double spacing;
+  final Widget emptyWidget;
+  final Widget Function(BuildContext context, T item) itemBuilder;
+
+  const _InfiniteScrollList({
+    required this.state,
+    required this.onLoadMore,
+    required this.onRefresh,
+    required this.padding,
+    required this.spacing,
+    required this.emptyWidget,
+    required this.itemBuilder,
+  });
+
+  @override
+  State<_InfiniteScrollList<T>> createState() => _InfiniteScrollListState<T>();
+}
+
+class _InfiniteScrollListState<T> extends State<_InfiniteScrollList<T>> {
+  final _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 250) {
+      widget.onLoadMore();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.state;
+    if (s.isInitialLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (s.error != null && s.items.isEmpty) {
+      return Center(child: Text('Error: ${s.error}'));
+    }
+    if (s.items.isEmpty) {
+      return widget.emptyWidget;
+    }
+
+    final itemCount = s.items.length + (s.isLoadingMore ? 1 : 0);
+
+    return RefreshIndicator(
+      onRefresh: widget.onRefresh,
+      child: ListView.separated(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: widget.padding,
+        itemCount: itemCount,
+        separatorBuilder: (_, _) => SizedBox(height: widget.spacing),
+        itemBuilder: (context, index) {
+          if (index >= s.items.length) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            );
+          }
+          return widget.itemBuilder(context, s.items[index]);
+        },
+      ),
     );
   }
 }
