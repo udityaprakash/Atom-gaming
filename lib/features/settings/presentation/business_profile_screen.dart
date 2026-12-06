@@ -5,6 +5,8 @@ import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
 import '../providers/business_profile_provider.dart';
 
 class BusinessProfileScreen extends ConsumerStatefulWidget {
@@ -149,9 +151,11 @@ class _BusinessProfileScreenState extends ConsumerState<BusinessProfileScreen> {
           ),
         ),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
-          : SingleChildScrollView(
+      body: FeatureGate(
+        feature: FeatureKey.businessProfile,
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+            : SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Form(
                 key: _formKey,
@@ -320,6 +324,7 @@ class _BusinessProfileScreenState extends ConsumerState<BusinessProfileScreen> {
                 ),
               ),
             ),
+      ),
     );
   }
 }

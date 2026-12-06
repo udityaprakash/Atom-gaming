@@ -6,6 +6,9 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../providers/game_provider.dart';
 import 'widgets/add_edit_game_dialog.dart';
 
@@ -93,11 +96,26 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
           IconButton(
             icon: const Icon(Icons.add_circle, color: AppColors.primary, size: 26),
             tooltip: 'Add Game',
-            onPressed: () => _showAddEditDialog(),
+            onPressed: () {
+              final currentCount = gamesAsync.value?.length ?? 0;
+              final maxGames = ref.read(accessLimitsProvider).maxGames;
+              if (currentCount >= maxGames) {
+                LockedFeatureDialog.showQuotaLimit(
+                  context,
+                  resourceName: 'Games',
+                  currentCount: currentCount,
+                  maxAllowed: maxGames,
+                );
+                return;
+              }
+              _showAddEditDialog();
+            },
           ),
         ],
       ),
-      body: Column(
+      body: FeatureGate(
+        feature: FeatureKey.gamesCatalog,
+        child: Column(
         children: [
           // Search & Filter header
           Padding(
@@ -236,6 +254,7 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

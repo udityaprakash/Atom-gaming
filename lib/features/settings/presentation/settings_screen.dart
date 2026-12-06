@@ -6,6 +6,10 @@ import '../../../core/services/app_update_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
 import '../../../shared/widgets/privacy_policy_sheet.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/access_token_dialog.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../../auth/presentation/widgets/merchant_profile_card.dart';
 import '../../games/presentation/games_screen.dart';
 import '../../reservations/presentation/reservations_screen.dart';
@@ -109,6 +113,23 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 10),
 
+          Consumer(
+            builder: (context, ref, _) {
+              final accessState = ref.watch(accessNotifierProvider);
+              final ent = accessState.entitlements;
+              return _buildTile(
+                context: context,
+                title: 'Access Plan & Offline Token',
+                subtitle: ent.isVerified
+                    ? '${ent.enabledFeatureCount} features enabled • ${ent.limits.maxRooms} rooms limit'
+                    : 'Free defaults • Sync plan or paste fallback token',
+                icon: Icons.vpn_key_outlined,
+                trailingText: ent.isVerified ? 'Active' : 'Manage',
+                onTap: () => AccessTokenDialog.show(context),
+              );
+            },
+          ),
+
           _buildTile(
             context: context,
             title: 'Business Profile & Receipts',
@@ -129,6 +150,10 @@ class SettingsScreen extends ConsumerWidget {
             icon: Icons.shield_outlined,
             trailingText: 'Manage',
             onTap: () {
+              if (!ref.read(featureEnabledProvider(FeatureKey.securityPin))) {
+                LockedFeatureDialog.showFeature(context, FeatureKey.securityPin);
+                return;
+              }
               showDialog(
                 context: context,
                 builder: (_) => const ManageSecurityPinDialog(),

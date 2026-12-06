@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../../rooms/presentation/widgets/add_edit_room_dialog.dart';
 import '../../rooms/providers/room_provider.dart';
 import 'widgets/alarm_permission_banner.dart';
@@ -87,6 +89,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             icon: const Icon(Icons.add_circle_outline, color: AppColors.available),
             tooltip: 'Add New Room',
             onPressed: () {
+              final currentCount =
+                  ref.read(allRoomsStreamProvider).value?.length ?? 0;
+              final maxRooms = ref.read(accessLimitsProvider).maxRooms;
+              if (currentCount >= maxRooms) {
+                LockedFeatureDialog.showQuotaLimit(
+                  context,
+                  resourceName: 'Rooms',
+                  currentCount: currentCount,
+                  maxAllowed: maxRooms,
+                );
+                return;
+              }
               showDialog(
                 context: context,
                 builder: (_) => const AddEditRoomDialog(),

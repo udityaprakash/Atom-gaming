@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/services/alarm_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../features/access/providers/access_provider.dart';
 
 class AppScaffold extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
@@ -37,6 +38,7 @@ class _AppScaffoldState extends ConsumerState<AppScaffold>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       ref.read(alarmServiceProvider).checkAndPresentPendingAlarms();
+      ref.read(accessNotifierProvider.notifier).syncOnResume();
     }
   }
 

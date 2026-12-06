@@ -9,6 +9,9 @@ import '../../../core/utils/time_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
 import '../../../shared/widgets/neon_button.dart';
 import '../../../shared/widgets/status_badge.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../../billing/presentation/widgets/receipt_dialog.dart';
 import '../../rooms/providers/room_provider.dart';
 import '../data/session_repository.dart';
@@ -804,6 +807,12 @@ class SessionsScreen extends ConsumerWidget {
                   height: 36,
                   fontSize: 12,
                   onPressed: () {
+                    if (!ref.read(
+                        featureEnabledProvider(FeatureKey.roomTransfer))) {
+                      LockedFeatureDialog.showFeature(
+                          context, FeatureKey.roomTransfer);
+                      return;
+                    }
                     showDialog(
                       context: context,
                       builder: (_) => TransferRoomDialog(activeSession: active),
@@ -1092,6 +1101,11 @@ class SessionsScreen extends ConsumerWidget {
             fontSize: 12,
             onPressed: () async {
               Navigator.pop(dialogCtx);
+              if (!ref.read(featureEnabledProvider(FeatureKey.unpaidLedger))) {
+                LockedFeatureDialog.showFeature(
+                    context, FeatureKey.unpaidLedger);
+                return;
+              }
               try {
                 final repo = ref.read(sessionRepositoryProvider);
                 await repo.collectOutstandingCash(sessionId: item.session.id);

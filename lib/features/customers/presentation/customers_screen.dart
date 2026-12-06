@@ -6,6 +6,9 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/time_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../data/customer_repository.dart';
 import '../providers/customer_provider.dart';
 import 'widgets/add_edit_customer_dialog.dart';
@@ -46,6 +49,18 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             icon: const Icon(Icons.person_add_alt_1, color: AppColors.primary),
             tooltip: 'Add Customer',
             onPressed: () {
+              final currentCount = customersAsync.value?.length ?? 0;
+              final maxCustomers =
+                  ref.read(accessLimitsProvider).maxCustomers;
+              if (currentCount >= maxCustomers) {
+                LockedFeatureDialog.showQuotaLimit(
+                  context,
+                  resourceName: 'Customers',
+                  currentCount: currentCount,
+                  maxAllowed: maxCustomers,
+                );
+                return;
+              }
               showDialog(
                 context: context,
                 builder: (_) => const AddEditCustomerDialog(),
@@ -54,7 +69,9 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: FeatureGate(
+        feature: FeatureKey.customersDirectory,
+        child: Column(
         children: [
           // Search Bar
           Padding(
@@ -135,6 +152,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

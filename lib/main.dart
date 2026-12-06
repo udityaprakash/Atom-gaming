@@ -32,6 +32,13 @@ void main() async {
   );
   await recoveryService.recoverActiveSessions();
 
+  // Ensure persistent device UUID exists from first install in secure storage
+  try {
+    await container.read(authRepositoryProvider).getOrCreateDeviceId();
+  } catch (e) {
+    debugPrint('Device ID init notice: $e');
+  }
+
   // Initialize Auth State (check local credentials)
   await container.read(authNotifierProvider.notifier).checkAuth();
 

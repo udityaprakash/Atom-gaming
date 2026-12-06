@@ -7,6 +7,9 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/time_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../data/analytics_repository.dart';
 import '../providers/analytics_provider.dart';
 import 'widgets/daily_cash_closing_dialog.dart';
@@ -38,6 +41,11 @@ class AnalyticsScreen extends ConsumerWidget {
             icon: const Icon(Icons.point_of_sale, color: AppColors.available),
             tooltip: 'Daily Cash Closing',
             onPressed: () {
+              if (!ref.read(featureEnabledProvider(FeatureKey.dailyCashClosing))) {
+                LockedFeatureDialog.showFeature(
+                    context, FeatureKey.dailyCashClosing);
+                return;
+              }
               showDialog(
                 context: context,
                 builder: (_) => const DailyCashClosingDialog(),
@@ -46,7 +54,9 @@ class AnalyticsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: FeatureGate(
+        feature: FeatureKey.analytics,
+        child: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(analyticsOverviewProvider);
           ref.invalidate(roomMetricsProvider);
@@ -177,6 +187,12 @@ class AnalyticsScreen extends ConsumerWidget {
                     height: 32,
                     fontSize: 11,
                     onPressed: () {
+                      if (!ref.read(
+                          featureEnabledProvider(FeatureKey.dailyCashClosing))) {
+                        LockedFeatureDialog.showFeature(
+                            context, FeatureKey.dailyCashClosing);
+                        return;
+                      }
                       showDialog(
                         context: context,
                         builder: (_) => const DailyCashClosingDialog(),
@@ -260,6 +276,7 @@ class AnalyticsScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 24),
           ],
+        ),
         ),
       ),
     );

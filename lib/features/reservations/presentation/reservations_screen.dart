@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
 import '../../sessions/presentation/widgets/start_session_sheet.dart';
 import '../providers/reservation_provider.dart';
 import 'widgets/book_reservation_dialog.dart';
@@ -43,7 +45,9 @@ class ReservationsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: reservationsAsync.when(
+      body: FeatureGate(
+        feature: FeatureKey.reservations,
+        child: reservationsAsync.when(
         loading: () => const Center(
           child: CircularProgressIndicator(color: AppColors.primary),
         ),
@@ -345,6 +349,7 @@ class ReservationsScreen extends ConsumerWidget {
             },
           );
         },
+        ),
       ),
     );
   }

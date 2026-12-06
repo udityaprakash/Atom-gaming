@@ -9,6 +9,8 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../shared/widgets/glass_card.dart';
 import '../../../shared/widgets/neon_button.dart';
 import '../../../shared/widgets/status_badge.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 import '../providers/room_provider.dart';
 import 'widgets/add_edit_room_dialog.dart';
 
@@ -33,6 +35,17 @@ class RoomsScreen extends ConsumerWidget {
           IconButton(
             icon: const Icon(Icons.add_circle, color: AppColors.primary),
             onPressed: () {
+              final currentCount = allRoomsAsync.value?.length ?? 0;
+              final maxRooms = ref.read(accessLimitsProvider).maxRooms;
+              if (currentCount >= maxRooms) {
+                LockedFeatureDialog.showQuotaLimit(
+                  context,
+                  resourceName: 'Rooms',
+                  currentCount: currentCount,
+                  maxAllowed: maxRooms,
+                );
+                return;
+              }
               showDialog(
                 context: context,
                 builder: (_) => const AddEditRoomDialog(),

@@ -8,6 +8,9 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../../access/models/access_entitlements.dart';
+import '../../../access/presentation/widgets/feature_gate.dart';
+import '../../../access/providers/access_provider.dart';
 import '../../../billing/presentation/widgets/receipt_dialog.dart';
 import '../../data/session_repository.dart';
 import '../../providers/session_provider.dart';
@@ -216,20 +219,39 @@ class _EndSessionDialogState extends ConsumerState<EndSessionDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _discountController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      style: GoogleFonts.rajdhani(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPrimary,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Discount / Promo (₹)',
-                        labelStyle: GoogleFonts.rajdhani(fontSize: 11, color: AppColors.textMuted),
-                        prefixIcon: const Icon(Icons.discount_outlined, size: 16, color: AppColors.textMuted),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    child: GestureDetector(
+                      onTap: ref.watch(
+                              featureEnabledProvider(FeatureKey.sessionDiscount))
+                          ? null
+                          : () => LockedFeatureDialog.showFeature(
+                              context, FeatureKey.sessionDiscount),
+                      child: AbsorbPointer(
+                        absorbing: !ref.watch(featureEnabledProvider(
+                            FeatureKey.sessionDiscount)),
+                        child: TextField(
+                          controller: _discountController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          style: GoogleFonts.rajdhani(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: ref.watch(featureEnabledProvider(
+                                    FeatureKey.sessionDiscount))
+                                ? 'Discount / Promo (₹)'
+                                : 'Discount (Locked)',
+                            labelStyle: GoogleFonts.rajdhani(
+                                fontSize: 11, color: AppColors.textMuted),
+                            prefixIcon: const Icon(Icons.discount_outlined,
+                                size: 16, color: AppColors.textMuted),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -382,7 +404,17 @@ class _EndSessionDialogState extends ConsumerState<EndSessionDialog> {
             // Unpaid Button
             Expanded(
               child: OutlinedButton(
-                onPressed: _isSubmitting ? null : () => _handleEnd(AppConstants.paymentUnpaid),
+                onPressed: _isSubmitting
+                    ? null
+                    : () {
+                        if (!ref.read(featureEnabledProvider(
+                            FeatureKey.unpaidLedger))) {
+                          LockedFeatureDialog.showFeature(
+                              context, FeatureKey.unpaidLedger);
+                          return;
+                        }
+                        _handleEnd(AppConstants.paymentUnpaid);
+                      },
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: AppColors.occupied),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

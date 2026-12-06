@@ -9,6 +9,9 @@ import '../../../core/services/data_export_service.dart';
 import '../../../core/services/security_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/neon_button.dart';
+import '../../access/models/access_entitlements.dart';
+import '../../access/presentation/widgets/feature_gate.dart';
+import '../../access/providers/access_provider.dart';
 
 class DataManagementScreen extends ConsumerStatefulWidget {
   const DataManagementScreen({super.key});
@@ -43,7 +46,14 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
     }
   }
 
+  bool _requireFeature(FeatureKey feature) {
+    if (ref.read(featureEnabledProvider(feature))) return true;
+    LockedFeatureDialog.showFeature(context, feature);
+    return false;
+  }
+
   Future<void> _exportJson() async {
+    if (!_requireFeature(FeatureKey.dataExport)) return;
     setState(() => _isProcessing = true);
     try {
       final db = ref.read(appDatabaseProvider);
@@ -65,6 +75,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _exportSessionsCsv() async {
+    if (!_requireFeature(FeatureKey.dataExport)) return;
     setState(() => _isProcessing = true);
     try {
       final db = ref.read(appDatabaseProvider);
@@ -86,6 +97,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _exportPaymentsCsv() async {
+    if (!_requireFeature(FeatureKey.dataExport)) return;
     setState(() => _isProcessing = true);
     try {
       final db = ref.read(appDatabaseProvider);
@@ -107,6 +119,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _exportCustomersCsv() async {
+    if (!_requireFeature(FeatureKey.dataExport)) return;
     setState(() => _isProcessing = true);
     try {
       final db = ref.read(appDatabaseProvider);
@@ -128,6 +141,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _createBackup() async {
+    if (!_requireFeature(FeatureKey.localBackupRestore)) return;
     setState(() => _isProcessing = true);
     try {
       final meta = await BackupService.createBackup();
@@ -152,6 +166,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _importBackupFile() async {
+    if (!_requireFeature(FeatureKey.localBackupRestore)) return;
     try {
       final selectedPath = await NativeFilePicker.pickBackupFile();
       if (selectedPath == null) return;
@@ -207,6 +222,7 @@ class _DataManagementScreenState extends ConsumerState<DataManagementScreen> {
   }
 
   Future<void> _restoreBackup(BackupMetadata backup) async {
+    if (!_requireFeature(FeatureKey.localBackupRestore)) return;
     final security = ref.read(securityServiceProvider);
     final confirmed = await security.authenticateAction(
       context,

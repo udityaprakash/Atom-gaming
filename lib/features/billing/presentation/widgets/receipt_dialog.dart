@@ -10,6 +10,9 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../../access/models/access_entitlements.dart';
+import '../../../access/presentation/widgets/feature_gate.dart';
+import '../../../access/providers/access_provider.dart';
 import '../../../settings/providers/business_profile_provider.dart';
 
 class ReceiptDialog extends ConsumerStatefulWidget {
@@ -26,6 +29,10 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
   bool _isSharing = false;
 
   Future<void> _shareReceiptImage() async {
+    if (!ref.read(featureEnabledProvider(FeatureKey.receiptImageShare))) {
+      LockedFeatureDialog.showFeature(context, FeatureKey.receiptImageShare);
+      return;
+    }
     if (_isSharing) return;
     setState(() => _isSharing = true);
 

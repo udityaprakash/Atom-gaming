@@ -485,5 +485,99 @@ void main() {
       expect(await repo.getStoredToken(), isNull);
       expect(await storage.read(key: 'auth_token'), isNull);
     });
+
+    test('10. Device ID: Generates persistent UUID v4 and sends device_id on signup, login, and logout', () async {
+      final List<Map<String, dynamic>> capturedRequests = [];
+
+      final mockClient = MockClient((request) async {
+        final body = request.body.isNotEmpty
+            ? jsonDecode(request.body) as Map<String, dynamic>
+            : <String, dynamic>{};
+        capturedRequests.add({
+          'path': request.url.path,
+          'body': body,
+          'auth': request.headers['Authorization'],
+        });
+
+        if (request.url.path.endsWith('/signup')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 201,
+              'message': 'OTP sent',
+              'data': {
+                'user': {
+                  'id': 10,
+                  'ownerName': 'Test',
+                  'shopName': 'Shop',
+                  'email': 'test@atom.com',
+                  'phoneNumber': '9999999999',
+                  'address': {'verbalAddress': 'Addr', 'latitude': 12.0, 'longitude': 77.0},
+                  'verified': false,
+                },
+                'otpTimer': {'expiresInMinutes': 10, 'expiresInSeconds': 600},
+              },
+            }),
+            201,
+          );
+        }
+
+        if (request.url.path.endsWith('/login')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'message': 'Login ok',
+              'data': {
+                'user': {
+                  'id': 10,
+                  'ownerName': 'Test',
+                  'shopName': 'Shop',
+                  'email': 'test@atom.com',
+                  'phoneNumber': '9999999999',
+                  'address': {'verbalAddress': 'Addr', 'latitude': 12.0, 'longitude': 77.0},
+                  'verified': true,
+                },
+                'auth': {'token': 'session-jwt-10', 'tokenType': 'Bearer', 'expiresIn': 'never'},
+              },
+            }),
+            200,
+          );
+        }
+
+        return http.Response(
+          jsonEncode({'success': true, 'statusCode': 200, 'message': 'Logged out'}),
+          200,
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      await repo.signup(
+        ownerName: 'Test',
+        shopName: 'Shop',
+        email: 'test@atom.com',
+        phoneNumber: '9999999999',
+        verbalAddress: 'Addr',
+        latitude: 12.0,
+        longitude: 77.0,
+        password: 'Password@1',
+      );
+      await repo.login(email: 'test@atom.com', password: 'Password@1');
+      await repo.logout();
+
+      expect(capturedRequests.length, equals(3));
+      final uuidRegex = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', caseSensitive: false);
+
+      final signupDeviceId = (capturedRequests[0]['body'] as Map)['device_id'] as String?;
+      final loginDeviceId = (capturedRequests[1]['body'] as Map)['device_id'] as String?;
+      final logoutDeviceId = (capturedRequests[2]['body'] as Map)['device_id'] as String?;
+
+      expect(signupDeviceId, matches(uuidRegex));
+      expect(loginDeviceId, equals(signupDeviceId));
+      expect(logoutDeviceId, equals(signupDeviceId));
+      expect(capturedRequests[2]['auth'], equals('Bearer session-jwt-10'));
+      // Device ID remains persisted in secure storage after logout
+      expect(await repo.getStoredDeviceId(), equals(signupDeviceId));
+    });
   });
 }

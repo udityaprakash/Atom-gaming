@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
 import '../models/auth_user.dart';
 
@@ -12,6 +13,8 @@ class AuthRepository {
 
   static const String baseUrl = 'https://atom-gaming-backend.vercel.app/api/v1/auth';
   static const String _tokenStorageKey = 'auth_token';
+  static const String _deviceIdStorageKey = 'device_id';
+  static const Uuid _uuid = Uuid();
 
   AuthRepository(
     this._db, [
@@ -22,6 +25,26 @@ class AuthRepository {
             const FlutterSecureStorage(
               aOptions: AndroidOptions(),
             );
+
+  /// Returns a persistent random UUID v4 for this device installation.
+  Future<String> getOrCreateDeviceId() async {
+    final existing = await getStoredDeviceId();
+    if (existing != null) {
+      return existing;
+    }
+    final generated = _uuid.v4();
+    await _secureStorage.write(key: _deviceIdStorageKey, value: generated);
+    return generated;
+  }
+
+  /// Reads the stored device UUID from secure storage without generating a new one.
+  Future<String?> getStoredDeviceId() async {
+    final existing = await _secureStorage.read(key: _deviceIdStorageKey);
+    if (existing != null && existing.trim().isNotEmpty) {
+      return existing.trim();
+    }
+    return null;
+  }
 
   // Database helper: Read setting
   Future<String?> _getSetting(String key) async {
@@ -106,6 +129,7 @@ class AuthRepository {
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl/signup');
+    final deviceId = await getOrCreateDeviceId();
     final payload = {
       'ownerName': ownerName.trim(),
       'shopName': shopName.trim(),
@@ -117,6 +141,7 @@ class AuthRepository {
         'longitude': longitude,
       },
       'password': password,
+      'device_id': deviceId,
     };
 
     final response = await _client.post(
@@ -140,9 +165,11 @@ class AuthRepository {
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl/login');
+    final deviceId = await getOrCreateDeviceId();
     final payload = {
       'email': email.trim().toLowerCase(),
       'password': password,
+      'device_id': deviceId,
     };
 
     final response = await _client.post(
@@ -377,13 +404,35 @@ class AuthRepository {
   }
 
   /// Logout merchant:
-  /// - Clear active auth session from encrypted storage
-  /// - DO NOT wipe local database!
-  /// - KEEPS last_logged_in_email!
+  /// - Notify backend /logout with Bearer token + stored device_id (never generates a new UUID)
+  /// - Clear active auth session AND all cached access control data from encrypted storage
+  /// - DO NOT wipe local operational database!
+  /// - KEEPS last_logged_in_email & device_id!
   Future<void> logout() async {
+    try {
+      final token = await getStoredToken();
+      final deviceId = await getStoredDeviceId();
+      if (token != null && token.isNotEmpty && deviceId != null) {
+        final uri = Uri.parse('$baseUrl/logout');
+        await _client.post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'device_id': deviceId}),
+        );
+      }
+    } catch (e) {
+      debugPrint('Remote logout notice: $e');
+    }
+
     await _deleteToken();
+    await _secureStorage.delete(key: 'access_jwt');
+    await _secureStorage.delete(key: 'access_last_sync_at');
+    await _secureStorage.delete(key: 'access_is_manual');
     await _removeSetting('auth_user');
     await _setSetting('is_logged_in', 'false');
-    debugPrint('User logged out. Database preserved.');
+    debugPrint('User logged out. Auth & access data cleared; database preserved.');
   }
 }
