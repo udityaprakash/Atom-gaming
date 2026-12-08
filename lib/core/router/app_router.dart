@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/analytics/presentation/analytics_screen.dart';
+import '../../features/access/presentation/screens/access_revoked_screen.dart';
+import '../../features/access/providers/access_provider.dart';
 import '../../features/auth/models/auth_user.dart';
 import '../../features/auth/presentation/screens/email_otp_verification_screen.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
@@ -27,6 +29,7 @@ class AuthRouterListenable extends ChangeNotifier {
   final Ref _ref;
   bool? _lastIsAuthenticated;
   bool? _lastIsInitialized;
+  bool? _lastIsRevoked;
 
   AuthRouterListenable(this._ref) {
     _ref.listen<AuthState>(
@@ -36,6 +39,15 @@ class AuthRouterListenable extends ChangeNotifier {
             _lastIsInitialized != next.isInitialized) {
           _lastIsAuthenticated = next.isAuthenticated;
           _lastIsInitialized = next.isInitialized;
+          notifyListeners();
+        }
+      },
+    );
+    _ref.listen<bool>(
+      accessNotifierProvider.select((s) => s.entitlements.isRevoked),
+      (previous, next) {
+        if (_lastIsRevoked != next) {
+          _lastIsRevoked = next;
           notifyListeners();
         }
       },
@@ -70,14 +82,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return isAuthRoute ? null : '/login';
       }
 
-      // Authenticated -> send to dashboard if on auth route
-      if (isAuthRoute) {
+      // Authenticated -> block all routes if account access is revoked
+      final isRevoked =
+          ref.read(accessNotifierProvider).entitlements.isRevoked;
+      if (isRevoked) {
+        return loc == '/revoked' ? null : '/revoked';
+      }
+
+      if (loc == '/revoked' || isAuthRoute) {
         return '/';
       }
 
       return null;
     },
     routes: [
+      GoRoute(
+        path: '/revoked',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const AccessRevokedScreen(),
+      ),
       // Authentication Routes
       GoRoute(
         path: '/login',

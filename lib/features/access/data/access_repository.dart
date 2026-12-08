@@ -123,6 +123,28 @@ XQIDAQAB
       );
     }
 
+    // Validate activity BEFORE setting limits or features
+    final activity =
+        payload['activity'] is bool ? payload['activity'] as bool : true;
+    final issuedAt = iatSec != null
+        ? DateTime.fromMillisecondsSinceEpoch(iatSec * 1000)
+        : null;
+    final expiresAt = DateTime.fromMillisecondsSinceEpoch(expSec * 1000);
+
+    if (!activity) {
+      return AccessEntitlements(
+        activity: false,
+        limits: const AccessLimits(),
+        features: const {},
+        subjectUserId: sub,
+        subjectEmail: email,
+        issuedAt: issuedAt,
+        expiresAt: expiresAt,
+        isVerified: true,
+        isManualFallback: isManualFallback,
+      );
+    }
+
     // Parse limits & features (strictly deny-by-default)
     final rawLimits = payload['limits'] is Map<String, dynamic>
         ? payload['limits'] as Map<String, dynamic>
@@ -138,14 +160,13 @@ XQIDAQAB
     }
 
     return AccessEntitlements(
+      activity: true,
       limits: limits,
       features: parsedFeatures,
       subjectUserId: sub,
       subjectEmail: email,
-      issuedAt: iatSec != null
-          ? DateTime.fromMillisecondsSinceEpoch(iatSec * 1000)
-          : null,
-      expiresAt: DateTime.fromMillisecondsSinceEpoch(expSec * 1000),
+      issuedAt: issuedAt,
+      expiresAt: expiresAt,
       isVerified: true,
       isManualFallback: isManualFallback,
     );
@@ -186,7 +207,7 @@ XQIDAQAB
     }
   }
 
-  /// Fetches a fresh RS256 access JWT from GET /api/v1/auth/access-info.
+  /// Fetches a fresh RS256 access JWT from GET /api/v1/auth/access-info?time=<epoch>.
   Future<({AccessEntitlements entitlements, String message, DateTime syncedAt})>
       fetchAndVerifyFromBackend({AuthUser? currentUser}) async {
     final authToken = await _authRepository.getStoredToken();
@@ -194,7 +215,9 @@ XQIDAQAB
       throw Exception('Not authenticated.');
     }
 
-    final uri = Uri.parse('${AuthRepository.baseUrl}/access-info');
+    final epochSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final uri =
+        Uri.parse('${AuthRepository.baseUrl}/access-info?time=$epochSec');
     final response = await _client.get(
       uri,
       headers: {

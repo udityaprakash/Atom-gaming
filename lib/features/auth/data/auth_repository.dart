@@ -427,12 +427,43 @@ class AuthRepository {
       debugPrint('Remote logout notice: $e');
     }
 
+    await _clearLocalSession();
+    debugPrint('User logged out. Auth & access data cleared; database preserved.');
+  }
+
+  /// Request permanent account deactivation/deletion (DELETE /api/v1/auth/account).
+  Future<String> deleteAccount() async {
+    final token = await getStoredToken();
+    if (token == null || token.isEmpty) {
+      throw Exception('Not authenticated.');
+    }
+
+    final uri = Uri.parse('$baseUrl/account');
+    final response = await _client.delete(
+      uri,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    );
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode == 200) {
+      final message = data['message'] as String? ??
+          'Account deactivated and deletion confirmation email sent.';
+      await _clearLocalSession();
+      return message;
+    } else {
+      throw Exception(_extractErrorMessage(data, response.statusCode));
+    }
+  }
+
+  Future<void> _clearLocalSession() async {
     await _deleteToken();
     await _secureStorage.delete(key: 'access_jwt');
     await _secureStorage.delete(key: 'access_last_sync_at');
     await _secureStorage.delete(key: 'access_is_manual');
     await _removeSetting('auth_user');
     await _setSetting('is_logged_in', 'false');
-    debugPrint('User logged out. Auth & access data cleared; database preserved.');
   }
 }

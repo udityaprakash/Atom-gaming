@@ -579,5 +579,41 @@ void main() {
       // Device ID remains persisted in secure storage after logout
       expect(await repo.getStoredDeviceId(), equals(signupDeviceId));
     });
+
+    test('11. Delete Account: Calls DELETE /api/v1/auth/account with Bearer token and clears local session', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'auth_token': 'delete-me-jwt',
+        'access_jwt': 'cached-access-jwt',
+      });
+
+      String? capturedMethod;
+      String? capturedPath;
+      String? capturedAuth;
+
+      final mockClient = MockClient((request) async {
+        capturedMethod = request.method;
+        capturedPath = request.url.path;
+        capturedAuth = request.headers['Authorization'];
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'Account deactivated and deletion confirmation email sent.',
+            'data': {'email': 'alice@atom.com', 'isActive': false},
+          }),
+          200,
+        );
+      });
+
+      final repo = AuthRepository(db, mockClient);
+      final msg = await repo.deleteAccount();
+
+      expect(capturedMethod, equals('DELETE'));
+      expect(capturedPath, endsWith('/account'));
+      expect(capturedAuth, equals('Bearer delete-me-jwt'));
+      expect(msg, equals('Account deactivated and deletion confirmation email sent.'));
+      expect(await repo.getStoredToken(), isNull);
+      expect(await const FlutterSecureStorage().read(key: 'access_jwt'), isNull);
+    });
   });
 }

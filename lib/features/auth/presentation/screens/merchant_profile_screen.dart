@@ -110,31 +110,15 @@ class _MerchantProfileScreenState extends ConsumerState<MerchantProfileScreen> {
     );
 
     if (confirmed == true && mounted) {
-      // Dummy deletion request handler (backend endpoint will be integrated later)
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: AppColors.cardBorder, width: 1.5),
-          ),
-          title: Text(
-            'Request Submitted',
-            style: GoogleFonts.orbitron(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
-          ),
-          content: Text(
-            'Your account deletion request for $email has been recorded. As required by Google Play Store policies, your merchant data and cloud records will be processed for removal.',
-            style: GoogleFonts.rajdhani(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('OK', style: GoogleFonts.rajdhani(color: AppColors.primary, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      );
+      final result =
+          await ref.read(authNotifierProvider.notifier).deleteAccount();
+      if (!mounted) return;
+      if (result.success) {
+        AppToast.showSuccess(context, result.message);
+        context.go('/login');
+      } else {
+        AppToast.showError(context, result.message);
+      }
     }
   }
 

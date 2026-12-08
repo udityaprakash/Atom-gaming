@@ -310,6 +310,20 @@ class AuthNotifier extends Notifier<AuthState> {
     await _repo.logout();
     state = const AuthState(isInitialized: true, isAuthenticated: false);
   }
+
+  /// Request account deletion on backend and clear local session
+  Future<({bool success, String message})> deleteAccount() async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final msg = await _repo.deleteAccount();
+      state = const AuthState(isInitialized: true, isAuthenticated: false);
+      return (success: true, message: msg);
+    } catch (e) {
+      final cleanMsg = e.toString().replaceFirst('Exception: ', '');
+      state = state.copyWith(isLoading: false, errorMessage: cleanMsg);
+      return (success: false, message: cleanMsg);
+    }
+  }
 }
 
 final authNotifierProvider =

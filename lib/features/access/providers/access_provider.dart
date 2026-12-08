@@ -13,19 +13,28 @@ class AccessState {
   final AccessEntitlements entitlements;
   final bool isSyncing;
   final DateTime? lastSyncedAt;
+  final DateTime? nextSyncAllowedAt;
   final String? lastError;
 
   const AccessState({
     this.entitlements = const AccessEntitlements(),
     this.isSyncing = false,
     this.lastSyncedAt,
+    this.nextSyncAllowedAt,
     this.lastError,
   });
+
+  int get cooldownSecondsRemaining {
+    if (nextSyncAllowedAt == null) return 0;
+    final diff = nextSyncAllowedAt!.difference(DateTime.now()).inSeconds;
+    return diff > 0 ? diff : 0;
+  }
 
   AccessState copyWith({
     AccessEntitlements? entitlements,
     bool? isSyncing,
     DateTime? lastSyncedAt,
+    DateTime? nextSyncAllowedAt,
     String? lastError,
     bool clearError = false,
   }) {
@@ -33,6 +42,7 @@ class AccessState {
       entitlements: entitlements ?? this.entitlements,
       isSyncing: isSyncing ?? this.isSyncing,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      nextSyncAllowedAt: nextSyncAllowedAt ?? this.nextSyncAllowedAt,
       lastError: clearError ? null : (lastError ?? this.lastError),
     );
   }
@@ -82,7 +92,7 @@ class AccessNotifier extends Notifier<AccessState> {
     await syncNow(silent: true);
   }
 
-  /// Syncs access JWT from GET /api/v1/auth/access-info.
+  /// Syncs access JWT from GET /api/v1/auth/access-info?time=<epoch>.
   Future<({bool success, String message})> syncNow({bool silent = false}) async {
     final authState = ref.read(authNotifierProvider);
     if (!authState.isAuthenticated || authState.user == null) {
@@ -93,7 +103,23 @@ class AccessNotifier extends Notifier<AccessState> {
       return (success: false, message: 'Sync already in progress.');
     }
 
-    state = state.copyWith(isSyncing: true, clearError: true);
+    if (!silent) {
+      final remaining = state.cooldownSecondsRemaining;
+      if (remaining > 0) {
+        return (
+          success: false,
+          message: 'Please wait ${remaining}s before retrying.',
+        );
+      }
+    }
+
+    state = state.copyWith(
+      isSyncing: true,
+      nextSyncAllowedAt: silent
+          ? null
+          : DateTime.now().add(const Duration(seconds: 30)),
+      clearError: true,
+    );
     try {
       final result = await _repo.fetchAndVerifyFromBackend(
         currentUser: authState.user,

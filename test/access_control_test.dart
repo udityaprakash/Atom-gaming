@@ -280,6 +280,9 @@ void main() {
 
       final mockClient = MockClient((request) async {
         expect(request.url.path, endsWith('/access-info'));
+        final timeParam = int.tryParse(request.url.queryParameters['time'] ?? '');
+        expect(timeParam, isNotNull);
+        expect(timeParam!, greaterThan(nowSec - 600));
         expect(request.headers['Authorization'], equals('Bearer session-jwt'));
         return http.Response(
           jsonEncode({
@@ -333,6 +336,37 @@ void main() {
       expect(manual.entitlements.limits.maxRooms, equals(99));
       expect(manual.entitlements.isEnabled(FeatureKey.securityPin), isTrue);
       expect(manual.entitlements.isEnabled(FeatureKey.dataExport), isTrue);
+    });
+
+    test('6. activity=false revokes access and forces all features false & base limits', () async {
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final revokedJwt = JWT({
+        'sub': '42',
+        'email': 'alice@atom.com',
+        'iat': nowSec,
+        'exp': nowSec + 3600,
+        'activity': false,
+        'limits': {'maxRooms': 99, 'maxCustomers': 999, 'maxGames': 99},
+        'features': {'analytics': true, 'reservations': true},
+      }).sign(keys.privateKey, algorithm: JWTAlgorithm.RS256);
+
+      final repo = AccessRepository(
+        AuthRepository(db),
+        null,
+        const FlutterSecureStorage(),
+        keys.publicPem,
+      );
+
+      final ent = await repo.verifyAndDecodeAccessToken(
+        revokedJwt,
+        expectedUser: testUser,
+      );
+
+      expect(ent.activity, isFalse);
+      expect(ent.isRevoked, isTrue);
+      expect(ent.limits.maxRooms, equals(4));
+      expect(ent.isEnabled(FeatureKey.analytics), isFalse);
+      expect(ent.isEnabled(FeatureKey.reservations), isFalse);
     });
   });
 }

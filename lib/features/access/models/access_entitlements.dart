@@ -100,6 +100,7 @@ class AccessLimits {
 }
 
 class AccessEntitlements {
+  final bool activity;
   final AccessLimits limits;
   final Map<String, bool> features;
   final String? subjectUserId;
@@ -110,6 +111,7 @@ class AccessEntitlements {
   final bool isManualFallback;
 
   const AccessEntitlements({
+    this.activity = true,
     this.limits = const AccessLimits(),
     this.features = const {},
     this.subjectUserId,
@@ -122,8 +124,12 @@ class AccessEntitlements {
 
   factory AccessEntitlements.defaults() => const AccessEntitlements();
 
-  /// Deny-by-default: returns true ONLY when explicitly enabled in verified claims.
-  bool isEnabled(FeatureKey key) => features[key.keyName] == true;
+  /// True when a verified backend/fallback token explicitly revoked account activity.
+  bool get isRevoked => isVerified && !activity;
+
+  /// Deny-by-default: returns true ONLY when active AND explicitly enabled in verified claims.
+  bool isEnabled(FeatureKey key) =>
+      activity && features[key.keyName] == true;
 
   int get enabledFeatureCount =>
       FeatureKey.values.where((k) => isEnabled(k)).length;

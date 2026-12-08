@@ -7,6 +7,7 @@ import '../../../../shared/widgets/app_toast.dart';
 import '../../../../shared/widgets/neon_button.dart';
 import '../../models/access_entitlements.dart';
 import '../../providers/access_provider.dart';
+import 'sync_cooldown_button.dart';
 
 /// Dialog for viewing current access limits/features, syncing from cloud,
 /// or pasting a manual RS256 fallback access token when backend is offline.
@@ -32,16 +33,6 @@ class _AccessTokenDialogState extends ConsumerState<AccessTokenDialog> {
   void dispose() {
     _tokenController.dispose();
     super.dispose();
-  }
-
-  Future<void> _handleCloudSync() async {
-    final res = await ref.read(accessNotifierProvider.notifier).syncNow();
-    if (!mounted) return;
-    if (res.success) {
-      AppToast.showSuccess(context, res.message);
-    } else {
-      AppToast.showError(context, res.message);
-    }
   }
 
   Future<void> _handleApplyManualToken() async {
@@ -171,16 +162,13 @@ class _AccessTokenDialogState extends ConsumerState<AccessTokenDialog> {
               ),
               const SizedBox(height: 14),
 
-              // Cloud Sync Button
-              NeonButton(
-                label: accessState.isSyncing && !_isApplyingManual
-                    ? 'SYNCING...'
-                    : 'SYNC ACCESS FROM CLOUD',
+              // Cloud Sync Button (with 30s cooldown)
+              const SyncCooldownButton(
+                label: 'SYNC ACCESS FROM CLOUD',
                 icon: Icons.sync,
                 color: AppColors.primary,
                 height: 42,
                 fontSize: 12,
-                onPressed: accessState.isSyncing ? null : _handleCloudSync,
               ),
               const SizedBox(height: 18),
 
