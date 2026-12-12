@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
+import '../../access/providers/access_provider.dart';
 import '../data/room_repository.dart';
 
 final roomRepositoryProvider = Provider<RoomRepository>((ref) {
@@ -21,10 +22,25 @@ final activeRoomsProvider = Provider<AsyncValue<List<Room>>>((ref) {
   );
 });
 
+/// Set of room IDs permitted by the current plan's `maxRooms` limit.
+final allowedRoomIdsProvider = Provider<Set<String>>((ref) {
+  final roomsAsync = ref.watch(activeRoomsProvider);
+  final maxRooms = ref.watch(accessLimitsProvider.select((l) => l.maxRooms));
+  return roomsAsync.maybeWhen(
+    data: (rooms) => rooms.take(maxRooms).map((r) => r.id).toSet(),
+    orElse: () => <String>{},
+  );
+});
+
 final availableRoomsProvider = Provider<AsyncValue<List<Room>>>((ref) {
   final roomsAsync = ref.watch(allRoomsStreamProvider);
+  final allowedIds = ref.watch(allowedRoomIdsProvider);
   return roomsAsync.whenData(
-    (rooms) => rooms.where((r) => r.status == AppConstants.statusAvailable).toList(),
+    (rooms) => rooms
+        .where((r) =>
+            r.status == AppConstants.statusAvailable &&
+            allowedIds.contains(r.id))
+        .toList(),
   );
 });
 

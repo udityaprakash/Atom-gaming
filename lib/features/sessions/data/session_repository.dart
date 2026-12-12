@@ -1157,6 +1157,44 @@ class SessionRepository {
     );
   }
 
+  /// Automatically stops any active/paused/overtime sessions running on rooms
+  /// beyond [maxRooms] (ordered by roomName ASC), marks them UNPAID, and saves to DB.
+  Future<int> stopSessionsOnBlockedRooms(int maxRooms) async {
+    final activeRooms = await (_db.select(_db.rooms)
+          ..where((t) => t.status.equals(AppConstants.statusDeactivated).not())
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.roomName, mode: OrderingMode.asc)
+          ]))
+        .get();
+
+    final allowedRoomIds =
+        activeRooms.take(maxRooms).map((r) => r.id).toSet();
+
+    final uncompleted = await (_db.select(_db.sessions)
+          ..where((t) => t.status.equals(AppConstants.sessionCompleted).not()))
+        .get();
+
+    int stoppedCount = 0;
+    for (final session in uncompleted) {
+      final activeSegment = await (_db.select(_db.sessionSegments)
+            ..where(
+                (t) => t.sessionId.equals(session.id) & t.endedAt.isNull())
+            ..limit(1))
+          .getSingleOrNull();
+
+      if (activeSegment != null &&
+          !allowedRoomIds.contains(activeSegment.roomId)) {
+        await endSessionWithBilling(
+          sessionId: session.id,
+          paymentStatus: AppConstants.paymentUnpaid,
+          notes: 'Auto-stopped: Room exceeds plan limit ($maxRooms)',
+        );
+        stoppedCount++;
+      }
+    }
+    return stoppedCount;
+  }
+
   /// Collect outstanding cash for an unpaid session at a later time.
   /// Preserves the historical session start/end timestamps and records the actual collection timestamp.
   Future<void> collectOutstandingCash({

@@ -254,5 +254,106 @@ void main() {
       expect(page2.length, equals(4));
       expect(page2.last.session.id, equals('csess-1'));
     });
+
+    test('5. maxCustomersCap caps Customer Directory & autocomplete to top N customers', () async {
+      final now = DateTime.now();
+      for (int i = 1; i <= 25; i++) {
+        final padded = i.toString().padLeft(2, '0');
+        await db.into(db.customers).insert(CustomersCompanion.insert(
+              id: 'cap-cust-$padded',
+              name: 'Player $padded',
+              phone: Value('80000000$padded'),
+              createdAt: now,
+              updatedAt: now,
+            ));
+      }
+
+      final top20 = await customerRepo.getCustomersPage(
+        limit: 25,
+        offset: 0,
+        maxCustomersCap: 20,
+      );
+      expect(top20.length, equals(20));
+      expect(top20.last.name, equals('Player 20'));
+
+      // Player 24 is beyond top 20 and must not appear in autocomplete
+      final searchBeyond = await customerRepo.searchCustomers(
+        'Player 24',
+        maxCustomersCap: 20,
+      );
+      expect(searchBeyond, isEmpty);
+
+      final searchAllowed = await customerRepo.searchCustomers(
+        'Player 19',
+        maxCustomersCap: 20,
+      );
+      expect(searchAllowed.length, equals(1));
+    });
+
+    test('6. stopSessionsOnBlockedRooms auto-stops sessions beyond maxRooms and marks UNPAID', () async {
+      final now = DateTime.now();
+      for (int i = 1; i <= 5; i++) {
+        await db.into(db.rooms).insert(RoomsCompanion.insert(
+              id: 'r-$i',
+              roomName: 'Room 0$i',
+              equipmentType: 'PS5',
+              hourlyRate: 200,
+              status: const Value(AppConstants.statusOccupied),
+              createdAt: now,
+              updatedAt: now,
+            ));
+      }
+
+      // Active session on Room 01 (allowed under maxRooms=4)
+      await db.into(db.sessions).insert(SessionsCompanion.insert(
+            id: 'sess-allowed',
+            status: const Value(AppConstants.sessionActive),
+            startedAt: now.subtract(const Duration(minutes: 30)),
+            scheduledEndAt: now.add(const Duration(minutes: 30)),
+            createdAt: now,
+          ));
+      await db.into(db.sessionSegments).insert(SessionSegmentsCompanion.insert(
+            id: 'seg-allowed',
+            sessionId: 'sess-allowed',
+            roomId: 'r-1',
+            startedAt: now.subtract(const Duration(minutes: 30)),
+            hourlyRateSnapshot: 200,
+          ));
+
+      // Active session on Room 05 (blocked under maxRooms=4)
+      await db.into(db.sessions).insert(SessionsCompanion.insert(
+            id: 'sess-blocked',
+            status: const Value(AppConstants.sessionActive),
+            startedAt: now.subtract(const Duration(minutes: 45)),
+            scheduledEndAt: now.add(const Duration(minutes: 15)),
+            createdAt: now,
+          ));
+      await db.into(db.sessionSegments).insert(SessionSegmentsCompanion.insert(
+            id: 'seg-blocked',
+            sessionId: 'sess-blocked',
+            roomId: 'r-5',
+            startedAt: now.subtract(const Duration(minutes: 45)),
+            hourlyRateSnapshot: 200,
+          ));
+
+      final stoppedCount = await sessionRepo.stopSessionsOnBlockedRooms(4);
+      expect(stoppedCount, equals(1));
+
+      final allowedSess = await (db.select(db.sessions)
+            ..where((t) => t.id.equals('sess-allowed')))
+          .getSingle();
+      expect(allowedSess.status, equals(AppConstants.sessionActive));
+
+      final blockedSess = await (db.select(db.sessions)
+            ..where((t) => t.id.equals('sess-blocked')))
+          .getSingle();
+      expect(blockedSess.status, equals(AppConstants.sessionCompleted));
+      expect(blockedSess.paymentStatus, equals(AppConstants.paymentUnpaid));
+
+      final freedRoom = await (db.select(db.rooms)
+            ..where((t) => t.id.equals('r-5')))
+          .getSingle();
+      expect(freedRoom.status, equals(AppConstants.statusAvailable));
+    });
   });
 }

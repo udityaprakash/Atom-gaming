@@ -8,6 +8,8 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../../../shared/widgets/glass_card.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../../access/presentation/widgets/feature_gate.dart';
+import '../../../access/providers/access_provider.dart';
 import '../../../rooms/providers/room_provider.dart';
 import '../../../sessions/data/session_repository.dart';
 import '../../../sessions/presentation/widgets/end_session_dialog.dart';
@@ -20,11 +22,95 @@ import '../../../../core/services/receipt_service.dart';
 
 class RoomCard extends ConsumerWidget {
   final Room room;
+  final bool isBlocked;
 
-  const RoomCard({super.key, required this.room});
+  const RoomCard({
+    super.key,
+    required this.room,
+    this.isBlocked = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (isBlocked) {
+      final maxRooms = ref.watch(accessLimitsProvider.select((l) => l.maxRooms));
+      final totalRooms =
+          ref.watch(activeRoomsProvider).value?.length ?? 0;
+      return GestureDetector(
+        onTap: () => LockedFeatureDialog.showQuotaLimit(
+          context,
+          resourceName: 'Rooms',
+          currentCount: totalRooms,
+          maxAllowed: maxRooms,
+        ),
+        child: Opacity(
+          opacity: 0.42,
+          child: AbsorbPointer(
+            child: GlassCard(
+              borderColor: AppColors.cardBorder,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.lock_outline,
+                              size: 15, color: AppColors.textMuted),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              room.roomName,
+                              style: GoogleFonts.orbitron(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.textMuted,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${room.equipmentType} • ${room.controllerCount} Ctrl',
+                        style: GoogleFonts.rajdhani(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Text(
+                      'BLOCKED (LIMIT $maxRooms)',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.orbitron(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final activeSessionsMap = ref.watch(activeRoomSessionsMapProvider);
     final activeSession = activeSessionsMap[room.id];
 

@@ -211,6 +211,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   );
                 }
 
+                final allowedRoomIds = ref.watch(allowedRoomIdsProvider);
+                final sortedRooms = [...rooms]..sort((a, b) {
+                    final aBlocked = allowedRoomIds.contains(a.id) ? 0 : 1;
+                    final bBlocked = allowedRoomIds.contains(b.id) ? 0 : 1;
+                    return aBlocked.compareTo(bBlocked);
+                  });
+
                 return SliverPadding(
                   padding: const EdgeInsets.all(16),
                   sliver: SliverGrid(
@@ -222,9 +229,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
-                        return RoomCard(room: rooms[index]);
+                        final room = sortedRooms[index];
+                        final isBlocked = !allowedRoomIds.contains(room.id);
+                        return RoomCard(room: room, isBlocked: isBlocked);
                       },
-                      childCount: rooms.length,
+                      childCount: sortedRooms.length,
                     ),
                   ),
                 );

@@ -38,7 +38,7 @@ class _ChangeGameDialogState extends ConsumerState<ChangeGameDialog> {
     final currentGame = widget.activeSession.game;
     final controllers = session.controllerCount;
 
-    final activeGamesAsync = ref.watch(activeGamesStreamProvider);
+    final activeGamesAsync = ref.watch(allowedActiveGamesProvider);
 
     // Calculate effective rates
     final newBaseRate = _selectedGame != null ? _selectedGame!.hourlyRate : room.hourlyRate;

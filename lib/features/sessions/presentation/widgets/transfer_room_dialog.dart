@@ -38,7 +38,7 @@ class _TransferRoomDialogState extends ConsumerState<TransferRoomDialog> {
   @override
   Widget build(BuildContext context) {
     final availableRoomsAsync = ref.watch(availableRoomsProvider);
-    final activeGamesAsync = ref.watch(activeGamesStreamProvider);
+    final activeGamesAsync = ref.watch(allowedActiveGamesProvider);
 
     final currentRoom = widget.activeSession.room;
     final currentSegment = widget.activeSession.segment;

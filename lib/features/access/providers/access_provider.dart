@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../sessions/providers/session_provider.dart';
 import '../data/access_repository.dart';
 import '../models/access_entitlements.dart';
 
@@ -88,8 +89,20 @@ class AccessNotifier extends Notifier<AccessState> {
       lastSyncedAt: cached.lastSyncedAt,
       clearError: true,
     );
+    await _enforceRoomLimits(cached.entitlements);
 
     await syncNow(silent: true);
+  }
+
+  Future<void> _enforceRoomLimits(AccessEntitlements entitlements) async {
+    if (!entitlements.activity) return;
+    try {
+      await ref
+          .read(sessionRepositoryProvider)
+          .stopSessionsOnBlockedRooms(entitlements.limits.maxRooms);
+    } catch (e) {
+      debugPrint('Room limit enforcement notice: $e');
+    }
   }
 
   /// Syncs access JWT from GET /api/v1/auth/access-info?time=<epoch>.
@@ -130,6 +143,7 @@ class AccessNotifier extends Notifier<AccessState> {
         isSyncing: false,
         clearError: true,
       );
+      await _enforceRoomLimits(result.entitlements);
       return (success: true, message: result.message);
     } catch (e) {
       final msg = e.toString().replaceFirst('Exception: ', '');
@@ -176,6 +190,7 @@ class AccessNotifier extends Notifier<AccessState> {
         isSyncing: false,
         clearError: true,
       );
+      await _enforceRoomLimits(result.entitlements);
       return (success: true, message: result.message);
     } catch (e) {
       final msg = e.toString().replaceFirst('Exception: ', '');

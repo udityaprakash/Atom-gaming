@@ -8,6 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/time_formatter.dart';
 import '../../../../shared/widgets/neon_button.dart';
+import '../../../access/providers/access_provider.dart';
 import '../../../customers/providers/customer_provider.dart';
 import '../../../games/presentation/widgets/add_edit_game_dialog.dart';
 import '../../../games/providers/game_provider.dart';
@@ -110,7 +111,11 @@ class _StartSessionSheetState extends ConsumerState<StartSessionSheet> {
     }
 
     final repo = ref.read(customerRepositoryProvider);
-    final results = await repo.searchCustomers(clean);
+    final maxCustomers = ref.read(accessLimitsProvider).maxCustomers;
+    final results = await repo.searchCustomers(
+      clean,
+      maxCustomersCap: maxCustomers,
+    );
     if (!mounted) return;
 
     setState(() {
@@ -408,7 +413,7 @@ class _StartSessionSheetState extends ConsumerState<StartSessionSheet> {
             ),
             const SizedBox(height: 8),
 
-            ref.watch(activeGamesStreamProvider).when(
+            ref.watch(allowedActiveGamesProvider).when(
               data: (games) {
                 return DropdownButtonFormField<String?>(
                   value: _selectedGame?.id,

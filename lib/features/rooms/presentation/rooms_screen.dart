@@ -76,13 +76,33 @@ class RoomsScreen extends ConsumerWidget {
             );
           }
 
+          final allowedRoomIds = ref.watch(allowedRoomIdsProvider);
+          final maxRooms =
+              ref.watch(accessLimitsProvider.select((l) => l.maxRooms));
+
           return ListView.separated(
             padding: const EdgeInsets.all(16),
             itemCount: rooms.length,
             separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (context, index) {
               final room = rooms[index];
-              return _buildRoomTile(context, ref, room);
+              final isBlocked = room.status != AppConstants.statusDeactivated &&
+                  !allowedRoomIds.contains(room.id);
+              final tile = _buildRoomTile(context, ref, room);
+              if (!isBlocked) return tile;
+
+              return GestureDetector(
+                onTap: () => LockedFeatureDialog.showQuotaLimit(
+                  context,
+                  resourceName: 'Rooms',
+                  currentCount: rooms.length,
+                  maxAllowed: maxRooms,
+                ),
+                child: Opacity(
+                  opacity: 0.42,
+                  child: AbsorbPointer(child: tile),
+                ),
+              );
             },
           );
         },

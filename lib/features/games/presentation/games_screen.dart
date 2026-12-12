@@ -230,19 +230,45 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
                   );
                 }
 
+                final allowedGameIds = ref.watch(allowedGameIdsProvider);
+                final maxGames =
+                    ref.watch(accessLimitsProvider.select((l) => l.maxGames));
+                final totalGames = allGames.length;
+
+                final sortedGames = [...filtered]..sort((a, b) {
+                    final aBlocked = allowedGameIds.contains(a.id) ? 0 : 1;
+                    final bBlocked = allowedGameIds.contains(b.id) ? 0 : 1;
+                    return aBlocked.compareTo(bBlocked);
+                  });
+
                 return ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemCount: sortedGames.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final game = filtered[index];
-                    return _GameCard(
+                    final game = sortedGames[index];
+                    final isBlocked = !allowedGameIds.contains(game.id);
+                    final card = _GameCard(
                       game: game,
                       onEdit: () => _showAddEditDialog(game),
                       onDelete: () => _confirmDelete(game),
                       onToggleActive: (val) {
                         ref.read(gameRepositoryProvider).toggleGameActive(game.id, !val);
                       },
+                    );
+                    if (!isBlocked) return card;
+
+                    return GestureDetector(
+                      onTap: () => LockedFeatureDialog.showQuotaLimit(
+                        context,
+                        resourceName: 'Games',
+                        currentCount: totalGames,
+                        maxAllowed: maxGames,
+                      ),
+                      child: Opacity(
+                        opacity: 0.42,
+                        child: AbsorbPointer(child: card),
+                      ),
                     );
                   },
                 );

@@ -45,19 +45,37 @@ class CustomerRepository {
 
   /// Fetches a single page of customers ONLY (no per-customer session stats queries).
   /// Customer gaming history and stats are loaded lazily when a customer is selected.
+  /// When [maxCustomersCap] is provided, only the top [maxCustomersCap] customers are accessible.
   Future<List<Customer>> getCustomersPage({
     String? searchQuery,
     int limit = 25,
     int offset = 0,
+    int? maxCustomersCap,
   }) async {
+    if (maxCustomersCap != null && (maxCustomersCap <= 0 || offset >= maxCustomersCap)) {
+      return const [];
+    }
+
+    final effectiveLimit = maxCustomersCap != null
+        ? limit.clamp(0, maxCustomersCap - offset)
+        : limit;
+    if (effectiveLimit <= 0) return const [];
+
     final query = _db.select(_db.customers);
+    if (maxCustomersCap != null) {
+      final topIdsQuery = _db.selectOnly(_db.customers)
+        ..addColumns([_db.customers.id])
+        ..orderBy([OrderingTerm(expression: _db.customers.name, mode: OrderingMode.asc)])
+        ..limit(maxCustomersCap);
+      query.where((t) => t.id.isInQuery(topIdsQuery));
+    }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final term = '%${searchQuery.trim().toLowerCase()}%';
       query.where((t) => t.name.lower().like(term) | t.phone.like(term));
     }
     query
       ..orderBy([(t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc)])
-      ..limit(limit, offset: offset);
+      ..limit(effectiveLimit, offset: offset);
     return query.get();
   }
 
@@ -267,17 +285,30 @@ class CustomerRepository {
     });
   }
 
-  /// Searches customers matching name or phone substring (for autocomplete)
-  Future<List<Customer>> searchCustomers(String query) async {
+  /// Searches customers matching name or phone substring (for autocomplete).
+  /// When [maxCustomersCap] is set, only searches within the top [maxCustomersCap] customers.
+  Future<List<Customer>> searchCustomers(
+    String query, {
+    int? maxCustomersCap,
+  }) async {
     final clean = query.trim().toLowerCase();
     if (clean.isEmpty) return [];
+    if (maxCustomersCap != null && maxCustomersCap <= 0) return [];
 
     final term = '%$clean%';
-    return (_db.select(_db.customers)
-          ..where((t) => t.name.lower().like(term) | t.phone.like(term))
-          ..orderBy([(t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc)])
-          ..limit(10))
-        .get();
+    final q = _db.select(_db.customers);
+    if (maxCustomersCap != null) {
+      final topIdsQuery = _db.selectOnly(_db.customers)
+        ..addColumns([_db.customers.id])
+        ..orderBy([OrderingTerm(expression: _db.customers.name, mode: OrderingMode.asc)])
+        ..limit(maxCustomersCap);
+      q.where((t) => t.id.isInQuery(topIdsQuery));
+    }
+    q
+      ..where((t) => t.name.lower().like(term) | t.phone.like(term))
+      ..orderBy([(t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc)])
+      ..limit(10);
+    return q.get();
   }
 
   /// Finds customer by exact phone number

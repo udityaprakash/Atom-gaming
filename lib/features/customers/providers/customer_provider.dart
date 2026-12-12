@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/database_provider.dart';
+import '../../access/providers/access_provider.dart';
 import '../data/customer_repository.dart';
 
 final customerRepositoryProvider = Provider<CustomerRepository>((ref) {
@@ -59,26 +60,29 @@ class PaginatedCustomersNotifier extends Notifier<PaginatedCustomersState> {
   @override
   PaginatedCustomersState build() {
     final query = ref.watch(customerSearchQueryProvider);
-    Future.microtask(() => _loadInitial(query));
+    final maxCustomers =
+        ref.watch(accessLimitsProvider.select((l) => l.maxCustomers));
+    Future.microtask(() => _loadInitial(query, maxCustomers));
     return const PaginatedCustomersState(isInitialLoading: true);
   }
 
   CustomerRepository get _repo => ref.read(customerRepositoryProvider);
 
-  Future<void> _loadInitial(String query) async {
+  Future<void> _loadInitial(String query, int maxCustomers) async {
     final gen = ++_generation;
     try {
       final page = await _repo.getCustomersPage(
         searchQuery: query,
         limit: _pageSize,
         offset: 0,
+        maxCustomersCap: maxCustomers,
       );
       if (gen != _generation) return;
       state = PaginatedCustomersState(
         items: page,
         isInitialLoading: false,
         isLoadingMore: false,
-        hasMore: page.length == _pageSize,
+        hasMore: page.length == _pageSize && page.length < maxCustomers,
       );
     } catch (e) {
       if (gen != _generation) return;
@@ -88,6 +92,12 @@ class PaginatedCustomersNotifier extends Notifier<PaginatedCustomersState> {
 
   Future<void> loadMore() async {
     if (state.isInitialLoading || state.isLoadingMore || !state.hasMore) return;
+    final maxCustomers = ref.read(accessLimitsProvider).maxCustomers;
+    if (state.items.length >= maxCustomers) {
+      state = state.copyWith(hasMore: false);
+      return;
+    }
+
     final gen = _generation;
     final query = ref.read(customerSearchQueryProvider);
     state = state.copyWith(isLoadingMore: true);
@@ -97,12 +107,14 @@ class PaginatedCustomersNotifier extends Notifier<PaginatedCustomersState> {
         searchQuery: query,
         limit: _pageSize,
         offset: state.items.length,
+        maxCustomersCap: maxCustomers,
       );
       if (gen != _generation) return;
+      final combined = [...state.items, ...nextPage];
       state = state.copyWith(
-        items: [...state.items, ...nextPage],
+        items: combined,
         isLoadingMore: false,
-        hasMore: nextPage.length == _pageSize,
+        hasMore: nextPage.length == _pageSize && combined.length < maxCustomers,
       );
     } catch (e) {
       if (gen != _generation) return;
@@ -112,7 +124,8 @@ class PaginatedCustomersNotifier extends Notifier<PaginatedCustomersState> {
 
   Future<void> refresh() async {
     final query = ref.read(customerSearchQueryProvider);
-    await _loadInitial(query);
+    final maxCustomers = ref.read(accessLimitsProvider).maxCustomers;
+    await _loadInitial(query, maxCustomers);
   }
 }
 
